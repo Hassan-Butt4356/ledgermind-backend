@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · LedgerMind{% endblock %}
+{% block content %}
+{% if not month %}
+  <section class="empty">
+    <h1>No transactions yet</h1>
+    <p>Upload a bank CSV to get started. Try <code>data/sample_statement.csv</code>.</p>
+    <a class="btn primary" href="/ui/upload">Upload a statement</a>
+  </section>
+{% else %}
+  <div class="page-head">
+    <h1>{{ month }}</h1>
+    <form method="get" action="/">
+      <label class="sr" for="month">Month</label>
+      <select id="month" name="month" onchange="this.form.submit()">
+        {% for m in stats.months|reverse %}<option value="{{ m }}" {% if m == month %}selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+
+  <section class="tiles">
+    <div class="tile"><span class="label">Income</span><span class="value">{{ stats.totals.income|money }}</span></div>
+    <div class="tile"><span class="label">Spending</span><span class="value">{{ stats.totals.spending|money }}</span></div>
+    <div class="tile"><span class="label">Net</span><span class="value">{{ (stats.totals.income - stats.totals.spending)|money }}</span></div>
+    <a class="tile link" href="/ui/transactions?review=true"><span class="label">Needs review</span><span class="value">{{ review_count }}</span></a>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Spending by category</h2>
+      <div class="chart-box"><canvas id="doughnut" aria-label="Spending by category, {{ month }}" role="img"></canvas></div>
+      <details><summary>Table view</summary>
+        <table class="compact"><thead><tr><th>Category</th><th class="num">Spent</th></tr></thead><tbody>
+        {% for c in stats.by_category %}<tr><td>{{ c.category }}</td><td class="num">{{ c.total|money }}</td></tr>{% endfor %}
+        </tbody></table>
+      </details>
+    </div>
+    <div class="card">
+      <h2>Monthly trend</h2>
+      <div class="chart-box"><canvas id="trend" aria-label="Income and spending per month" role="img"></canvas></div>
+      <details><summary>Table view</summary>
+        <table class="compact"><thead><tr><th>Month</th><th class="num">Income</th><th class="num">Spending</th></tr></thead><tbody>
+        {% for t in stats.trend %}<tr><td>{{ t.month }}</td><td class="num">{{ t.income|money }}</td><td class="num">{{ t.spending|money }}</td></tr>{% endfor %}
+        </tbody></table>
+      </details>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Unusual activity</h2>
+      <button class="btn" hx-post="/ui/anomalies/run" hx-vals='{"month": "{{ month }}"}' hx-target="#anomalies" hx-swap="innerHTML">Run detectors</button>
+    </div>
+    <div id="anomalies">{% include "partials/anomalies.html" %}</div>
+  </section>
+
+  <section class="card" id="insight">{% include "partials/insight.html" %}</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if month %}
+<script id="chart-data" type="application/json">{{ chart_json|safe }}</script>
+<script src="/static/vendor/chart.umd.min.js"></script>
+<script src="/static/app.js"></script>
+{% endif %}
+{% endblock %}

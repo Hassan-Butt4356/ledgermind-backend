@@ -1,0 +1,57 @@
+# App + Ollama. Settings come from .env.example, overridden by .env if present.
+x-env-files: &env-files
+  - path: .env.example
+  - path: .env
+    required: false
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    # No host port: the app reaches it on the compose network, and a host
+    # Ollama on 11434 keeps working.
+
+  # One-shot: pulls the models named in .env (skips ones already present).
+  ollama-init:
+    image: ollama/ollama:latest
+    env_file: *env-files
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >
+        ollama pull "$$LLM_MODEL" &&
+        ollama pull "$$EMBED_MODEL" &&
+        if [ -n "$$LLM_MODEL_INSIGHTS" ]; then ollama pull "$$LLM_MODEL_INSIGHTS"; fi
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build: .
+    env_file: *env-files
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      DATABASE_URL: sqlite:////app/var/ledgermind.db
+      CHROMA_DIR: /app/var/chroma
+    ports:
+      - "8000:8000"
+    volumes:
+      - app_data:/app/var
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ollama_models:
+  app_data:

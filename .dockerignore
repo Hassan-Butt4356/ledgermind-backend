@@ -1,0 +1,14 @@
+.env
+.venv
+.git
+__pycache__
+*.pyc
+.pytest_cache
+data/*.db
+data/chroma
+SPEC.pdf
+data/eval/chroma
+tests
+docs
+SPEC.md
+BUGS.md

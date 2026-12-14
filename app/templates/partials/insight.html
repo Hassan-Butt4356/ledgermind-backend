@@ -1,0 +1,39 @@
+<div class="card-head">
+  <h2>Monthly report</h2>
+  {% if not insight or insight.status.value in ('done', 'failed') %}
+    <button class="btn primary" hx-post="/ui/insights/{{ month }}" hx-target="#insight" hx-swap="innerHTML">
+      {% if insight and insight.status.value == 'done' %}Regenerate{% else %}Generate report{% endif %}</button>
+  {% endif %}
+</div>
+{% if not insight %}
+  <p class="muted">No report yet. Generating takes a minute or two on CPU.</p>
+{% elif insight.status.value in ('queued', 'running') %}
+  <div hx-get="/ui/insights/{{ month }}" hx-trigger="every 2s" hx-target="#insight" hx-swap="innerHTML">
+    <p class="muted"><span class="spinner" aria-hidden="true"></span> Writing the report… the model only sees computed facts.</p>
+  </div>
+{% elif insight.status.value == 'failed' %}
+  <p class="error">Report failed: {{ insight.error }}</p>
+{% else %}
+  <p class="badges">
+    {% if insight.validated %}<span class="badge ok">✓ Every number checked against the facts</span>
+    {% else %}<span class="badge warn">Template report: the model's draft used numbers not in the facts</span>{% endif %}
+    <span class="badge">{{ insight.model or 'template' }}</span>
+  </p>
+  <div class="report">{{ insight.narrative|md|safe }}</div>
+  {% if facts %}
+  <details class="facts">
+    <summary>Facts behind this report</summary>
+    <table class="compact">
+      <tr><th>Income</th><td class="num">{{ facts.income|money }}</td><th>Spending</th><td class="num">{{ facts.spending|money }}</td></tr>
+      <tr><th>Net</th><td class="num">{{ facts.net|money }}</td><th>Savings rate</th><td class="num">{{ facts.savings_rate_pct }}%</td></tr>
+      <tr><th>Previous month spending</th><td class="num">{{ facts.previous_month_spending|money }}</td><th>Change</th><td class="num">{{ facts.spending_change_pct }}%</td></tr>
+      <tr><th>Recurring charges</th><td class="num">{{ facts.recurring.monthly_total|money }}</td><th>Transactions</th><td class="num">{{ facts.transactions }}</td></tr>
+    </table>
+    <table class="compact">
+      <thead><tr><th>Category</th><th class="num">Total</th><th class="num">Share</th><th class="num">Last month</th><th class="num">Change</th></tr></thead>
+      <tbody>{% for c in facts.by_category %}<tr><td>{{ c.category }}</td><td class="num">{{ c.total|money }}</td><td class="num">{{ c.share_pct }}%</td><td class="num">{{ c.previous_month_total|money }}</td><td class="num">{{ c.change_pct if c.change_pct is not none else '–' }}{% if c.change_pct is not none %}%{% endif %}</td></tr>{% endfor %}</tbody>
+    </table>
+    <details><summary>Raw facts JSON (the only LLM input)</summary><pre>{{ facts|tojson(indent=2) }}</pre></details>
+  </details>
+  {% endif %}
+{% endif %}

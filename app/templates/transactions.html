@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{% if review %}Review{% else %}Transactions{% endif %} · LedgerMind{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{% if review %}Review queue{% else %}Transactions{% endif %}</h1>
+  <form method="get" class="filters">
+    <select name="month" aria-label="Month"><option value="">All months</option>
+      {% for m in months|reverse %}<option value="{{ m }}" {% if m == month %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>
+    <select name="category" aria-label="Category"><option value="">All categories</option>
+      {% for c in categories %}<option {% if c == category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <label><input type="checkbox" name="review" value="true" {% if review %}checked{% endif %}> Needs review only</label>
+    <button class="btn">Filter</button>
+  </form>
+</div>
+{% if review %}<p class="muted">Low-confidence rows. Fixing one teaches the vector store, so similar merchants are caught next time without the LLM.</p>{% endif %}
+<div class="card table-card">
+<table class="txns">
+  <thead><tr><th>Date</th><th>Merchant</th><th class="num">Amount</th><th>Category</th><th>Source</th><th class="num">Conf.</th><th>Model</th></tr></thead>
+  <tbody>
+  {% for t in rows %}{% include "partials/txn_row.html" %}{% else %}
+    <tr><td colspan="7" class="muted">No transactions match.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

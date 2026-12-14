@@ -1,0 +1,13 @@
+A finance app flagged something in the account owner's {month} transactions. Explain it to them in ONE plain sentence of at most 30 words.
+
+Detector: {type}
+Facts (JSON, amounts in {currency}):
+{facts}
+
+Rules:
+- Use ONLY numbers that appear in the facts. Never calculate a new number.
+- Write money like "{currency} 1,499".
+- Reply with the sentence only.
+- Write numbers as digits, never as words, and keep each number next to the item it belongs to in the facts.
+- Write dates as they appear in the facts (2026-11-05), or as "5 November 2026".
+{retry_note}

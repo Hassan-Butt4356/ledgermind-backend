@@ -1,0 +1,28 @@
+You write a short monthly money report for one person. The facts below for {month} were computed exactly by the app. Amounts are in {currency}.
+
+FACTS (JSON):
+{facts}
+
+Write the report in Markdown with exactly these four sections:
+
+## Summary
+Exactly 2 sentences.
+
+## Observations
+3 to 5 bullet points ("- ") about spending, categories, changes from last month, top merchants and recurring charges.
+
+## Unusual activity
+One bullet per item in "anomalies", explaining it in plain words. If "anomalies" is empty, write: Nothing unusual this month.
+
+## Suggestions
+Exactly 2 practical bullet points.
+
+Rules:
+- Use ONLY numbers that appear in the facts. Never add, subtract, multiply, average or estimate a new number.
+- You may drop decimals from a number in the facts (22795.0 can be written 22,795).
+- Do not invent merchants, dates, categories or events.
+- Write money like "{currency} 12,345". Write percentages like "36.3%".
+- Use bullets, not numbered lists. No other headings, no preamble.
+- Write numbers as digits, never as words, and keep each number next to the item it belongs to in the facts.
+- Write dates as they appear in the facts (2026-11-05), or as "5 November 2026".
+{retry_note}

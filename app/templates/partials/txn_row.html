@@ -1,0 +1,16 @@
+<tr id="txn-{{ t.id }}" class="{% if t.needs_review %}review{% endif %}">
+  <td class="nowrap">{{ t.date }}</td>
+  <td><strong>{{ t.merchant_clean }}</strong><br><small class="muted">{{ t.raw_description }}</small></td>
+  <td class="num {% if t.amount > 0 %}credit{% endif %}">{{ '{:,.2f}'.format(t.amount) }}</td>
+  <td>
+    <select name="category" aria-label="Category for {{ t.merchant_clean }}"
+            hx-patch="/ui/transactions/{{ t.id }}" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
+      {% if not t.category %}<option value="" selected>—</option>{% endif %}
+      {% for c in categories %}<option {% if c == t.category %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    {% if flash %}<span class="flash">{{ flash }}</span>{% endif %}
+  </td>
+  <td><span class="src src-{{ t.source.value if t.source else 'none' }}">{{ t.source.value if t.source else '—' }}</span>{% if t.needs_review %} <span class="badge warn">review</span>{% endif %}</td>
+  <td class="num">{{ '%.2f'|format(t.confidence) if t.confidence is not none else '—' }}</td>
+  <td><small class="muted">{{ t.model or '' }}</small></td>
+</tr>

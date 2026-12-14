@@ -1,0 +1,162 @@
+"""SQLModel tables.
+
+The seven tables from the spec, plus `allowlist` (for "dismiss as expected").
+Amounts are signed: negative = money out, positive = money in.
+"""
+
+from datetime import date as date_type
+from datetime import datetime, timezone
+from enum import Enum
+
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    """Timezone-aware current UTC time (default for created_at columns)."""
+    return datetime.now(timezone.utc)
+
+
+class Source(str, Enum):
+    """Which cascade stage produced a transaction's category."""
+
+    rule = "rule"
+    rag = "rag"
+    llm = "llm"
+    user = "user"
+
+
+class JobStatus(str, Enum):
+    """Lifecycle of a background import job."""
+
+    queued = "queued"
+    running = "running"
+    done = "done"
+    failed = "failed"
+
+
+class Severity(str, Enum):
+    """Anomaly severity bucket."""
+
+    low = "low"
+    medium = "medium"
+    high = "high"
+
+
+class Category(SQLModel, table=True):
+    """Fixed taxonomy of about 15 categories."""
+
+    __tablename__ = "categories"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(unique=True, index=True)
+    parent: str | None = None
+    is_income: bool = False
+
+
+class Rule(SQLModel, table=True):
+    """Regex rule matched against `merchant_clean`; highest priority wins."""
+
+    __tablename__ = "rules"
+
+    id: int | None = Field(default=None, primary_key=True)
+    pattern: str
+    category: str = Field(foreign_key="categories.name")
+    priority: int = 0
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class ImportJob(SQLModel, table=True):
+    """Tracks one CSV upload and its background categorization."""
+
+    __tablename__ = "import_jobs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    filename: str
+    rows: int = 0  # rows in the file
+    inserted: int = 0  # new transactions stored
+    duplicates: int = 0  # rows skipped because their hash already existed
+    status: JobStatus = JobStatus.queued
+    progress: float = 0.0  # 0.0 .. 1.0
+    error: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Transaction(SQLModel, table=True):
+    """One bank transaction with its category and how it was decided."""
+
+    __tablename__ = "transactions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    date: date_type = Field(index=True)
+    raw_description: str
+    merchant_clean: str = Field(index=True)
+    amount: float
+    currency: str
+    category: str | None = Field(default=None, index=True, foreign_key="categories.name")
+    confidence: float | None = None
+    source: Source | None = None
+    needs_review: bool = Field(default=False, index=True)
+    model: str | None = None  # model that produced the category (rule 7)
+    import_id: int | None = Field(default=None, foreign_key="import_jobs.id", index=True)
+    hash: str = Field(unique=True, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Correction(SQLModel, table=True):
+    """Audit trail of user category fixes; each is also upserted into Chroma."""
+
+    __tablename__ = "corrections"
+
+    id: int | None = Field(default=None, primary_key=True)
+    transaction_id: int = Field(foreign_key="transactions.id", index=True)
+    old_category: str | None = None
+    new_category: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Anomaly(SQLModel, table=True):
+    """Output of a deterministic detector. Category surges have no transaction."""
+
+    __tablename__ = "anomalies"
+
+    id: int | None = Field(default=None, primary_key=True)
+    transaction_id: int | None = Field(default=None, foreign_key="transactions.id", index=True)
+    month: str = Field(index=True)  # YYYY-MM
+    type: str = Field(index=True)
+    severity: Severity
+    score: float
+    details_json: str = "{}"
+    dismissed: bool = False
+    explanation: str | None = None  # one-line LLM explanation
+    model: str | None = None  # model that wrote the explanation
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Insight(SQLModel, table=True):
+    """Monthly report: the facts and the narrative are stored together."""
+
+    __tablename__ = "insights"
+
+    id: int | None = Field(default=None, primary_key=True)
+    month: str = Field(unique=True, index=True)  # YYYY-MM
+    facts_json: str
+    narrative: str
+    validated: bool = False  # True only when an LLM narrative passed the number validator
+    model: str | None = None  # None when the template fallback wrote it
+    status: JobStatus = JobStatus.queued
+    error: str | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AllowList(SQLModel, table=True):
+    """Merchants (or, for surges, categories) dismissed as expected; detectors skip them."""
+
+    __tablename__ = "allowlist"
+
+    id: int | None = Field(default=None, primary_key=True)
+    merchant_clean: str | None = Field(default=None, index=True)
+    category: str | None = None
+    anomaly_type: str | None = None  # None = allow for every detector
+    month: str | None = None  # set for category surges: the dismissal covers that month only
+    anomaly_id: int | None = Field(default=None, foreign_key="anomalies.id", ondelete="SET NULL")
+    created_at: datetime = Field(default_factory=utcnow)

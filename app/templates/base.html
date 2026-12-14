@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}LedgerMind{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">LedgerMind</a>
+    <nav>
+      <a href="/" class="{% if request.url.path == '/' %}active{% endif %}">Dashboard</a>
+      <a href="/ui/transactions" class="{% if request.url.path == '/ui/transactions' and not review %}active{% endif %}">Transactions</a>
+      <a href="/ui/transactions?review=true" class="{% if review %}active{% endif %}">Review{% if review_count %} <span class="count">{{ review_count }}</span>{% endif %}</a>
+      <a href="/ui/upload" class="{% if request.url.path == '/ui/upload' %}active{% endif %}">Upload</a>
+    </nav>
+    <span class="local">Local only · no data leaves this machine</span>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
