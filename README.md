@@ -36,7 +36,7 @@ On the demo statement (303 rows, merchants repeat across months) the cascade cat
 flowchart TD
   UI["Browser dashboard (Jinja2 + HTMX + Chart.js)"] -->|HTTP| R
   subgraph APP["FastAPI app container"]
-    R["Routers: /imports /transactions /anomalies /insights /stats /health"]
+    R["Routers: /auth /imports /transactions /anomalies /insights /stats /health"]
     R --> ING["Ingest: column mapping, merchant cleanup, dedup hash"]
     R --> CAT["Categorizer: rules/cache -> kNN vote -> batched LLM -> review queue"]
     R --> AN["Anomaly detectors (pure Python)"]
@@ -78,7 +78,7 @@ ollama pull qwen3-embedding:0.6b           # EMBED_MODEL
 uv run uvicorn app.main:app --reload
 ```
 
-Open http://localhost:8000, upload `data/sample_statement.csv` (the column mapping is detected), then click
+Open http://localhost:8000, create an account on the login page, upload `data/sample_statement.csv` (the column mapping is detected), then click
 **Run detectors** and **Generate report** on the dashboard. `GET /health` returns 503 and names any model in `.env`
 that is not pulled, with the `ollama pull` command to fix it.
 
@@ -162,23 +162,50 @@ hard-codes a model name, URL or threshold.
 | `DEFAULT_CURRENCY` | `PKR` | used when the CSV has no currency column |
 | `HEALTH_TIMEOUT_S` | `5` | timeout for the /health model-list call |
 | `MAX_UPLOAD_MB` | `10` | largest CSV accepted by /imports and the upload page (413 above it) |
+| `AUTH_TOKEN_DAYS` | `30` | days a login token stays valid |
+| `AUTH_MIN_PASSWORD` | `8` | shortest password accepted at registration |
 
 The Chroma collection name is derived from `EMBED_MODEL` (`labelled_qwen3-embedding_0_6b`), so vectors from
 different embedding models never mix. Chroma telemetry is disabled.
 
+## Accounts
+
+Each account sees only its own data: imports, transactions, rules it adds, corrections, anomalies, allow-list
+entries and reports. The built-in rules and the labelled seed examples in Chroma are shared; a user's corrections
+are stored in Chroma under their user id and only steer that user's categorization.
+
+- Passwords are hashed with scrypt (standard library); tokens are random, stored only as SHA-256 hashes, and
+  expire after `AUTH_TOKEN_DAYS`. Logging out revokes the token.
+- API clients send `Authorization: Bearer <access_token>` from `/auth/register` or `/auth/login`. The built-in
+  HTML pages use the same token in an HttpOnly cookie (`lm_token`).
+- Every endpoint except `/auth/*` and `/health` returns 401 without a valid token; ids belonging to another
+  account return 404.
+- A database created before accounts existed is refused at startup (rows have no owner). Move it aside, restart,
+  register and import the CSVs again.
+
+```bash
+curl -X POST localhost:8000/auth/register -H 'content-type: application/json' \
+     -d '{"email":"me@example.com","password":"a long password"}'      # -> {"access_token": "...", ...}
+curl localhost:8000/transactions -H "Authorization: Bearer $TOKEN"
+```
+
 ## API
 
-Interactive docs at http://localhost:8000/docs.
+Interactive docs at http://localhost:8000/docs (use **Authorize** with the access token).
 
 | Method | Path | Does |
 | --- | --- | --- |
+| POST | `/auth/register` | `{"email","password"}` -> 201 with `access_token`, expiry and the user |
+| POST | `/auth/login` | Same body -> token; 401 on a wrong email or password |
+| POST | `/auth/logout` | Revoke the current token (204) |
+| GET | `/auth/me` | The logged-in account |
 | POST | `/imports/preview` | Columns, guessed mapping and first rows of a CSV |
 | POST | `/imports` | Upload CSV (+ optional `mapping` JSON); background job, returns `job_id` |
 | GET | `/imports/{job_id}` | Progress and status for polling |
 | GET | `/transactions` | Filter by `month`, `category`, `needs_review` |
 | PATCH | `/transactions/{id}` | Change category: writes a correction and updates Chroma |
 | POST | `/transactions/recategorize` | Re-run the cascade on review/uncategorized rows (job polled via `/imports/{id}`) |
-| GET / POST | `/rules` | List or add regex rules |
+| GET / POST | `/rules` | List built-in rules and your own, or add one (applies to your account only) |
 | GET | `/categories` | The 15-category taxonomy |
 | POST | `/anomalies/run?month=YYYY-MM` | Run all detectors for a month |
 | GET | `/anomalies?month=YYYY-MM` | Flagged items, most severe first |
@@ -195,7 +222,7 @@ Column mapping example (signed amount, day-first dates, spending shown as positi
 detect the date order from the data; an import whose dates fit both orders stops and asks.
 
 ```bash
-curl -F file=@statement.csv \
+curl -H "Authorization: Bearer $TOKEN" -F file=@statement.csv \
      -F 'mapping={"date":"Txn Date","description":"Narration","amount":"Amount","dayfirst":true,"negate_amount":true}' \
      localhost:8000/imports
 ```

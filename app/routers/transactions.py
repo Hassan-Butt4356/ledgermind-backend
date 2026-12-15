@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, s
 from sqlmodel import Session, col, func, select
 
 from app.db import get_engine, get_session
+from app.routers.auth import get_owned, uid
 from app.models import Category, ImportJob, JobStatus, Rule, Transaction
 from app.schemas import CorrectionResult, RuleIn, RuleOut, TransactionOut, TransactionPatch
 from app.services import categorizer
@@ -23,9 +24,9 @@ def month_bounds(month: str) -> tuple[str, str]:
     return f"{month}-01", f"{nxt}-01"
 
 
-def filtered(month: str | None, category: str | None, needs_review: bool | None):  # noqa: ANN201
-    """Select statement for the transaction filters."""
-    stmt = select(Transaction)
+def filtered(user_id: int, month: str | None, category: str | None, needs_review: bool | None):  # noqa: ANN201
+    """Select statement for the user's transactions with these filters."""
+    stmt = select(Transaction).where(Transaction.user_id == user_id)
     if month:
         lo, hi = month_bounds(month)
         stmt = stmt.where(col(Transaction.date) >= lo, col(Transaction.date) < hi)
@@ -44,18 +45,18 @@ def list_transactions(
     limit: int = Query(500, le=5000),
     offset: int = 0,
     session: Session = Depends(get_session),
+    user_id: int = Depends(uid),
 ) -> list[Transaction]:
     """Filter by month, category and review status; newest first."""
-    stmt = filtered(month, category, needs_review).order_by(col(Transaction.date).desc(), col(Transaction.id).desc())
+    stmt = filtered(user_id, month, category, needs_review).order_by(col(Transaction.date).desc(), col(Transaction.id).desc())
     return list(session.exec(stmt.offset(offset).limit(limit)).all())
 
 
 @router.patch("/transactions/{txn_id}", response_model=CorrectionResult)
-def correct_transaction(txn_id: int, body: TransactionPatch, session: Session = Depends(get_session)) -> CorrectionResult:
+def correct_transaction(txn_id: int, body: TransactionPatch, session: Session = Depends(get_session),
+                        user_id: int = Depends(uid)) -> CorrectionResult:
     """Change the category: writes a correction and upserts the merchant into Chroma."""
-    txn = session.get(Transaction, txn_id)
-    if txn is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "transaction not found")
+    txn = get_owned(session, Transaction, txn_id, user_id, "transaction")
     try:
         _, vector_ok = categorizer.apply_correction(session, txn, body.category)
     except ValueError as exc:
@@ -88,12 +89,14 @@ def _run_recategorize(job_id: int, ids: list[int]) -> None:
 
 
 @router.post("/transactions/recategorize", status_code=status.HTTP_202_ACCEPTED)
-def recategorize(background: BackgroundTasks, session: Session = Depends(get_session)) -> dict[str, int]:
+def recategorize(background: BackgroundTasks, session: Session = Depends(get_session),
+                 user_id: int = Depends(uid)) -> dict[str, int]:
     """Re-run the cascade on rows that need review or have no category (job polled via /imports/{id})."""
     ids = list(session.exec(select(Transaction.id).where(
-        (col(Transaction.needs_review).is_(True)) | (col(Transaction.category).is_(None))
+        Transaction.user_id == user_id,
+        (col(Transaction.needs_review).is_(True)) | (col(Transaction.category).is_(None)),
     )).all())
-    job = ImportJob(filename="recategorize", rows=len(ids), inserted=0)
+    job = ImportJob(user_id=user_id, filename="recategorize", rows=len(ids), inserted=0)
     session.add(job)
     session.commit()
     session.refresh(job)
@@ -103,28 +106,29 @@ def recategorize(background: BackgroundTasks, session: Session = Depends(get_ses
 
 
 @router.get("/transactions/review-count")
-def review_count(session: Session = Depends(get_session)) -> dict[str, int]:
-    """Size of the review queue."""
-    n = session.exec(select(func.count()).select_from(Transaction).where(col(Transaction.needs_review).is_(True))).one()
+def review_count(session: Session = Depends(get_session), user_id: int = Depends(uid)) -> dict[str, int]:
+    """Size of the user's review queue."""
+    n = session.exec(select(func.count()).select_from(Transaction).where(
+        Transaction.user_id == user_id, col(Transaction.needs_review).is_(True))).one()
     return {"needs_review": int(n)}
 
 
 @router.get("/rules", response_model=list[RuleOut])
-def list_rules(session: Session = Depends(get_session)) -> list[Rule]:
-    """Rules in evaluation order."""
-    return categorizer.load_rules(session)
+def list_rules(session: Session = Depends(get_session), user_id: int = Depends(uid)) -> list[Rule]:
+    """Built-in rules and the user's own, in evaluation order."""
+    return categorizer.load_rules(session, user_id)
 
 
 @router.post("/rules", response_model=RuleOut, status_code=status.HTTP_201_CREATED)
-def add_rule(body: RuleIn, session: Session = Depends(get_session)) -> Rule:
-    """Add a regex rule (validated) for a known category."""
+def add_rule(body: RuleIn, session: Session = Depends(get_session), user_id: int = Depends(uid)) -> Rule:
+    """Add a regex rule (validated) for a known category; it applies to this user only."""
     try:
         re.compile(body.pattern)
     except re.error as exc:
         raise HTTPException(422, f"invalid regex: {exc}") from exc
     if body.category not in CATEGORIES:
         raise HTTPException(422, f"unknown category {body.category!r}")
-    rule = Rule(pattern=body.pattern, category=body.category, priority=body.priority)
+    rule = Rule(user_id=user_id, pattern=body.pattern, category=body.category, priority=body.priority)
     session.add(rule)
     session.commit()
     session.refresh(rule)

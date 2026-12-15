@@ -13,6 +13,7 @@ from app.db import get_engine, init_db
 from app.models import Transaction
 from app.schemas import ColumnMapping
 from app.services import ingest
+from tests.fakes import default_user, logged_in
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "sample_statement.csv"
 
@@ -90,17 +91,17 @@ def test_store_rows_survives_a_concurrent_insert(monkeypatch: pytest.MonkeyPatch
     rows = ingest.parse_rows(ingest.read_csv(b"Date,Description,Amount\n2026-11-05,SHOP,-10\n2026-11-06,CAFE,-5\n"),
                              ColumnMapping(date="Date", description="Description", amount="Amount"))
     with Session(get_engine()) as other:
-        ingest.store_rows(other, rows[:1], None, "PKR")  # stored by "another import"
+        ingest.store_rows(other, default_user(), rows[:1], None, "PKR")  # stored by "another import"
     real = ingest._existing_hashes
     calls = []
 
-    def stale(session, hashes):  # noqa: ANN001, ANN202 - first check misses the other import's row
+    def stale(session, user_id, hashes):  # noqa: ANN001, ANN202 - first check misses the other import's row
         calls.append(1)
-        return set() if len(calls) == 1 else real(session, hashes)
+        return set() if len(calls) == 1 else real(session, user_id, hashes)
 
     monkeypatch.setattr(ingest, "_existing_hashes", stale)
     with Session(get_engine()) as s:
-        new, dupes = ingest.store_rows(s, rows, None, "PKR")
+        new, dupes = ingest.store_rows(s, default_user(), rows, None, "PKR")
     assert (len(new), dupes, len(calls)) == (1, 1, 2)
 
 
@@ -115,9 +116,9 @@ def test_hash_keeps_identical_rows_in_one_file_but_blocks_reimport() -> None:
     from datetime import date
     r = ingest.ParsedRow(date(2026, 11, 1), "POS STARBUCKS #1", -650.0, None)
     with Session(get_engine()) as s:
-        new, dups = ingest.store_rows(s, [r, r], None, "PKR")
+        new, dups = ingest.store_rows(s, default_user(), [r, r], None, "PKR")
         assert (len(new), dups) == (2, 0)
-        new, dups = ingest.store_rows(s, [r, r, r], None, "PKR")
+        new, dups = ingest.store_rows(s, default_user(), [r, r, r], None, "PKR")
         assert (len(new), dups) == (1, 2)  # third identical row in the new file is new
 
 
@@ -138,7 +139,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr("app.main.check_provider", fake_check)
     monkeypatch.setattr(ingest, "_default_categorize", _no_llm)
     from app.main import app
-    return TestClient(app)
+    return logged_in(TestClient(app))
 
 
 def test_import_api_end_to_end(client: TestClient) -> None:

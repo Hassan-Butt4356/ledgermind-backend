@@ -371,9 +371,10 @@ def template_report(facts: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- anomalies
 
 
-def explain_anomalies(session: Session, month: str, currency: str, model: str) -> int:
-    """Write a validated one-line explanation for each anomaly that has none. Returns how many."""
-    rows = session.exec(select(Anomaly).where(Anomaly.month == month, col(Anomaly.explanation).is_(None))).all()
+def explain_anomalies(session: Session, user_id: int, month: str, currency: str, model: str) -> int:
+    """Write a validated one-line explanation for each of the user's anomalies that has none."""
+    rows = session.exec(select(Anomaly).where(Anomaly.user_id == user_id, Anomaly.month == month,
+                                              col(Anomaly.explanation).is_(None))).all()
     prompt = llm.load_prompt("explain_anomaly")
     for a in rows:
         details = {"type": a.type, **json.loads(a.details_json)}
@@ -391,16 +392,19 @@ def explain_anomalies(session: Session, month: str, currency: str, model: str) -
 # --------------------------------------------------------------------------- report
 
 
-def _get_or_create(session: Session, month: str) -> Insight:
-    ins = session.exec(select(Insight).where(Insight.month == month)).first()
-    if ins is None:
-        ins = Insight(month=month, facts_json="{}", narrative="")
-    return ins
+def get_insight(session: Session, user_id: int, period: str) -> Insight | None:
+    """The user's stored report for a period key."""
+    return session.exec(select(Insight).where(Insight.user_id == user_id, Insight.month == period)).first()
 
 
-def mark_running(session: Session, month: str) -> Insight:
-    """Create or reset the month's insight row to `running`."""
-    ins = _get_or_create(session, month)
+def _get_or_create(session: Session, user_id: int, month: str) -> Insight:
+    return get_insight(session, user_id, month) or Insight(user_id=user_id, month=month, facts_json="{}",
+                                                           narrative="")
+
+
+def mark_running(session: Session, user_id: int, month: str) -> Insight:
+    """Create or reset the user's report row for this period to `running`."""
+    ins = _get_or_create(session, user_id, month)
     ins.status, ins.error = JobStatus.running, None
     session.add(ins)
     session.commit()
@@ -413,7 +417,7 @@ def period_key(months: Iterable[str]) -> str:
     return ",".join(sorted(set(months)))
 
 
-def generate_insight(session: Session, period: str, s: Settings | None = None) -> Insight:
+def generate_insight(session: Session, user_id: int, period: str, s: Settings | None = None) -> Insight:
     """Build facts for the period ('2026-11' or '2026-10,2026-11'), explain anomalies, write and
     validate the narrative, store everything under the period key."""
     s = s or get_settings()
@@ -421,16 +425,16 @@ def generate_insight(session: Session, period: str, s: Settings | None = None) -
     months = period.split(",")
     for m in months:
         # always re-detect so the report reflects the current data; unchanged flags keep their explanations
-        anomaly_service.run_detectors(session, m, s)
-    facts = build_facts(session, months, s)
+        anomaly_service.run_detectors(session, user_id, m, s)
+    facts = build_facts(session, user_id, months, s)
     for m in months:
-        explain_anomalies(session, m, facts["currency"], model)
-    facts = build_facts(session, months, s)
+        explain_anomalies(session, user_id, m, facts["currency"], model)
+    facts = build_facts(session, user_id, months, s)
     month = period
 
     variables = {"period": facts["period"], "currency": facts["currency"], "facts": json.dumps(facts, indent=1)}
     narrative, bad = generate_checked(llm.load_prompt("insights"), variables, facts, model)
-    ins = _get_or_create(session, month)
+    ins = _get_or_create(session, user_id, month)
     if narrative:
         ins.narrative, ins.validated, ins.model, ins.rejected_for = narrative, True, model, None
     else:

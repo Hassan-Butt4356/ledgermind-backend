@@ -12,7 +12,7 @@ from app.models import Correction, Source, Transaction
 from app.services import categorizer, llm, vectorstore
 from app.services.categorizer import Decision, Pending
 from app.services.vectorstore import Example, Neighbour
-from tests.fakes import ScriptedLLM, fake_embed_texts
+from tests.fakes import ScriptedLLM, fake_embed_texts, default_user, logged_in
 
 
 @pytest.fixture(autouse=True)
@@ -110,7 +110,7 @@ def test_cascade_routes_each_stage(monkeypatch: pytest.MonkeyPatch) -> None:
     get_settings.cache_clear()
     with Session(get_engine()) as s:
         txns = [
-            Transaction(date=date(2026, 11, d), raw_description=raw, merchant_clean=clean, amount=amt,
+            Transaction(user_id=default_user(), date=date(2026, 11, d), raw_description=raw, merchant_clean=clean, amount=amt,
                         currency="PKR", hash=f"h{d}")
             for d, raw, clean, amt in [
                 (1, "SALARY CREDIT X", "SALARY CREDIT X", 1000.0),
@@ -148,12 +148,12 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     monkeypatch.setattr("app.main.check_provider", ok)
     from app.main import app
-    return TestClient(app)
+    return logged_in(TestClient(app))
 
 
 def _insert(merchant: str, category: str | None, review: bool, h: str) -> int:
     with Session(get_engine()) as s:
-        t = Transaction(date=date(2026, 11, 3), raw_description=merchant, merchant_clean=merchant, amount=-100.0,
+        t = Transaction(user_id=default_user(), date=date(2026, 11, 3), raw_description=merchant, merchant_clean=merchant, amount=-100.0,
                         currency="PKR", category=category, needs_review=review, source=Source.llm, hash=h)
         s.add(t)
         s.commit()
@@ -225,7 +225,7 @@ def test_first_categorization_auto_seeds_empty_store(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(llm, "structured_predict", ScriptedLLM(lambda m: ("Other", 0.9)))
     assert vectorstore.count() == 0
     with Session(get_engine()) as s:
-        t = Transaction(date=date(2026, 11, 1), raw_description="X", merchant_clean="XYZ", amount=-1.0,
+        t = Transaction(user_id=default_user(), date=date(2026, 11, 1), raw_description="X", merchant_clean="XYZ", amount=-1.0,
                         currency="PKR", hash="a1")
         s.add(t)
         s.commit()

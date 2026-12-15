@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 import httpx
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, or_, select
 
 from app.config import Settings, get_settings
 from app.models import Correction, Rule, Source, Transaction
@@ -163,6 +163,7 @@ def llm_batch(batch: list[Pending], neighbours: dict[str, list[Neighbour]], s: S
 def categorize_pending(
     items: Sequence[Pending], rules: Sequence[Rule], cache: dict[str, Decision],
     s: Settings | None = None, model: str | None = None, progress: ProgressFn | None = None,
+    user_id: int | None = None,
 ) -> dict[str, Decision]:
     """Run the full cascade over unique merchants. Pure apart from model calls."""
     s = s or get_settings()
@@ -181,7 +182,7 @@ def categorize_pending(
     report(done, total)
 
     neighbours = dict(zip([p.merchant for p in remaining],
-                          vectorstore.query_many([p.merchant for p in remaining], s.rag_top_k)))
+                          vectorstore.query_many([p.merchant for p in remaining], s.rag_top_k, user_id)))
     for p in remaining:
         d = rag_vote(neighbours[p.merchant], s)
         if d:
@@ -198,15 +199,17 @@ def categorize_pending(
     return decisions
 
 
-def load_rules(session: Session) -> list[Rule]:
-    """All rules, highest priority first."""
-    return list(session.exec(select(Rule).order_by(col(Rule.priority).desc(), col(Rule.id))).all())
+def load_rules(session: Session, user_id: int) -> list[Rule]:
+    """Built-in rules plus the user's own, highest priority first."""
+    return list(session.exec(select(Rule).where(or_(col(Rule.user_id).is_(None), Rule.user_id == user_id))
+                             .order_by(col(Rule.priority).desc(), col(Rule.id))).all())
 
 
-def load_cache(session: Session) -> dict[str, Decision]:
-    """Confident earlier decisions per merchant; user corrections win over everything else."""
+def load_cache(session: Session, user_id: int) -> dict[str, Decision]:
+    """The user's confident earlier decisions per merchant; their corrections win over everything else."""
     rows = session.exec(
-        select(Transaction).where(col(Transaction.category).is_not(None), col(Transaction.needs_review).is_(False))
+        select(Transaction).where(Transaction.user_id == user_id, col(Transaction.category).is_not(None),
+                                  col(Transaction.needs_review).is_(False))
         .order_by(col(Transaction.id))
     ).all()
     cache: dict[str, Decision] = {}
@@ -223,15 +226,18 @@ def categorize_transactions(
     session: Session, txns: Sequence[Transaction], progress: ProgressFn | None = None,
     model: str | None = None,
 ) -> Counter[str]:
-    """Categorize and save `txns`; returns how many rows each source resolved."""
+    """Categorize and save `txns` (all of one user); returns how many rows each source resolved."""
     if not txns:
         return Counter()
     from app.services.seeding import ensure_seeded  # local import: seeding imports ingest
 
+    user_id = txns[0].user_id
+    assert all(t.user_id == user_id for t in txns), "one user's transactions at a time"
     ensure_seeded()
-    cache = load_cache(session)  # excludes needs_review rows, so re-runs do not self-confirm
+    cache = load_cache(session, user_id)  # excludes needs_review rows, so re-runs do not self-confirm
     pending = [Pending(t.merchant_clean, t.raw_description, t.amount) for t in txns]
-    decisions = categorize_pending(pending, load_rules(session), cache, model=model, progress=progress)
+    decisions = categorize_pending(pending, load_rules(session, user_id), cache, model=model, progress=progress,
+                                   user_id=user_id)
     stats: Counter[str] = Counter()
     first_seen: set[str] = set()
     for t in txns:
@@ -265,7 +271,7 @@ def apply_correction(session: Session, txn: Transaction, category: str) -> tuple
     session.commit()
     session.refresh(txn)
     try:
-        vectorstore.upsert_correction(txn.merchant_clean, canon)
+        vectorstore.upsert_correction(txn.merchant_clean, canon, txn.user_id)
         return correction, True
     except Exception:  # noqa: BLE001 - provider down must not lose the correction
         logger.exception("could not upsert correction for %r into Chroma", txn.merchant_clean)

@@ -3,7 +3,31 @@
 from datetime import date, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class Credentials(BaseModel):
+    """Email and password, for register and login."""
+
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+
+
+class UserOut(BaseModel):
+    """An account, without secrets."""
+
+    id: int
+    email: str
+    created_at: datetime
+
+
+class TokenOut(BaseModel):
+    """A login: send `Authorization: Bearer <access_token>` on every other request."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: datetime
+    user: UserOut
 
 
 class ProviderHealth(BaseModel):

@@ -11,6 +11,7 @@ from app.config import Settings
 from app.db import get_engine, init_db
 from app.models import AllowList, Source, Transaction
 from app.services import anomalies, ingest
+from tests.fakes import default_user, logged_in
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "sample_statement.csv"
 
@@ -30,7 +31,7 @@ def load_sample_with_true_categories() -> None:
     rows = ingest.parse_rows(df, ingest.guess_mapping(list(df.columns)))  # type: ignore[arg-type]
     truth = {(r.date, r.amount, r.description): r.category for r in gen.build_statement(Settings())}
     with Session(get_engine()) as s:
-        new, _ = ingest.store_rows(s, rows, None, "PKR")
+        new, _ = ingest.store_rows(s, default_user(), rows, None, "PKR")
         for t in new:
             t.category, t.source, t.confidence = truth[(t.date, t.amount, t.raw_description)], Source.rule, 1.0
             s.add(t)
@@ -45,7 +46,7 @@ def keys(flags: list[anomalies.Flag]) -> set[tuple[str, str]]:
 def frame():  # noqa: ANN201
     load_sample_with_true_categories()
     with Session(get_engine()) as s:
-        return anomalies.load_frame(s)
+        return anomalies.load_frame(s, default_user())
 
 
 def test_every_planted_anomaly_is_detected_and_nothing_else(frame) -> None:  # noqa: ANN001
@@ -93,7 +94,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     monkeypatch.setattr("app.main.check_provider", ok)
     from app.main import app
-    return TestClient(app)
+    return logged_in(TestClient(app))
 
 
 def test_api_run_list_dismiss_and_allow_list(client: TestClient) -> None:
@@ -154,7 +155,7 @@ def test_undismiss_and_allowlist_api_remove_the_entry(client: TestClient) -> Non
 def test_surge_dismissal_covers_only_its_month() -> None:
     init_db()
     with Session(get_engine()) as s:
-        s.add(AllowList(category="Entertainment", anomaly_type="category_surge", month="2026-11"))
+        s.add(AllowList(user_id=default_user(), category="Entertainment", anomaly_type="category_surge", month="2026-11"))
         s.commit()
         allow = s.exec(select(AllowList)).all()
     flag = anomalies.Flag("category_surge", 1.0, 100.0, category="Entertainment")
@@ -165,12 +166,12 @@ def test_surge_dismissal_covers_only_its_month() -> None:
 def test_rerun_keeps_explanations_of_unchanged_flags() -> None:
     load_sample_with_true_categories()
     with Session(get_engine()) as s:
-        first = anomalies.run_detectors(s, "2026-11")
+        first = anomalies.run_detectors(s, default_user(), "2026-11")
         for a in first:
             a.explanation, a.model = f"why {a.type}", "m"
             s.add(a)
         s.commit()
-        again = anomalies.run_detectors(s, "2026-11")
+        again = anomalies.run_detectors(s, default_user(), "2026-11")
         assert {(a.type, a.explanation, a.model) for a in again} == {(a.type, f"why {a.type}", "m") for a in first}
 
 
@@ -187,10 +188,10 @@ def test_uncategorized_rows_do_not_break_detectors() -> None:
     init_db()
     from datetime import date
     with Session(get_engine()) as s:
-        s.add(Transaction(date=date(2026, 11, 1), raw_description="X", merchant_clean="X", amount=-5.0,
+        s.add(Transaction(user_id=default_user(), date=date(2026, 11, 1), raw_description="X", merchant_clean="X", amount=-5.0,
                           currency="PKR", hash="u1"))
         s.commit()
-        assert anomalies.run_detectors(s, "2026-11") == []
+        assert anomalies.run_detectors(s, default_user(), "2026-11") == []
 
 
 def test_outlier_check_skips_first_month_and_bills(frame) -> None:  # noqa: ANN001
@@ -210,14 +211,14 @@ def test_history_months_raise_no_false_alarms() -> None:
     with Session(get_engine()) as s:
         for path in (SAMPLE.with_name("sample_history.csv"), SAMPLE):
             df = ingest.read_csv(path.read_bytes())
-            new, _ = ingest.store_rows(s, ingest.parse_rows(df, ingest.guess_mapping(list(df.columns))), None, "PKR")
+            new, _ = ingest.store_rows(s, default_user(), ingest.parse_rows(df, ingest.guess_mapping(list(df.columns))), None, "PKR")
             for t in new:
                 t.category, t.source, t.confidence = truth[(t.date, t.amount, t.raw_description)], Source.rule, 1.0
                 s.add(t)
             s.commit()
-        early = {m: keys(anomalies.detect(anomalies.load_frame(s), m, Settings()))
+        early = {m: keys(anomalies.detect(anomalies.load_frame(s, default_user()), m, Settings()))
                  for m in ("2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10")}
-        nov = keys(anomalies.detect(anomalies.load_frame(s), "2026-11", Settings()))
+        nov = keys(anomalies.detect(anomalies.load_frame(s, default_user()), "2026-11", Settings()))
     assert early == {"2026-05": set(), "2026-06": {("amount_outlier", "CAREEM RIDE")}, "2026-07": set(),
                      "2026-08": set(), "2026-09": set(), "2026-10": set()}
     assert nov == EXPECTED_NOV

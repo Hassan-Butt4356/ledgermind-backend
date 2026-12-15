@@ -100,6 +100,11 @@ def add_missing_columns(engine: Engine) -> list[str]:
 def init_db() -> None:
     """Create all tables, add new nullable columns, seed the taxonomy and default rules (idempotent)."""
     engine = get_engine()
+    insp = inspect(engine)
+    if insp.has_table("transactions") and "user_id" not in {c["name"] for c in insp.get_columns("transactions")}:
+        raise RuntimeError(
+            f"{make_url(get_settings().database_url).database} was created before user accounts existed and cannot "
+            "be upgraded in place. Move it aside (or delete it), restart, register, and import your CSVs again.")
     SQLModel.metadata.create_all(engine)
     add_missing_columns(engine)
     with Session(engine) as session:

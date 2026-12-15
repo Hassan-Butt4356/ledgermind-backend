@@ -44,9 +44,9 @@ class Flag:
 # --------------------------------------------------------------------------- data
 
 
-def load_frame(session: Session) -> pd.DataFrame:
-    """All transactions as a DataFrame with month and spend columns."""
-    rows = session.exec(select(Transaction)).all()
+def load_frame(session: Session, user_id: int) -> pd.DataFrame:
+    """The user's transactions as a DataFrame with month and spend columns."""
+    rows = session.exec(select(Transaction).where(Transaction.user_id == user_id)).all()
     df = pd.DataFrame(
         [{"id": t.id, "date": pd.Timestamp(t.date), "merchant": t.merchant_clean, "category": t.category,
           "amount": t.amount, "needs_review": t.needs_review} for t in rows],
@@ -260,20 +260,21 @@ def detect(df: pd.DataFrame, month: str, s: Settings) -> list[Flag]:
     return [f for det in DETECTORS for f in det(df, month, s)]
 
 
-def run_detectors(session: Session, month: str, s: Settings | None = None) -> list[Anomaly]:
-    """Detect, score and store anomalies for `month`, replacing earlier undismissed ones."""
+def run_detectors(session: Session, user_id: int, month: str, s: Settings | None = None) -> list[Anomaly]:
+    """Detect, score and store the user's anomalies for `month`, replacing earlier undismissed ones."""
     s = s or get_settings()
-    df = load_frame(session)
-    allow = list(session.exec(select(AllowList)).all())
+    df = load_frame(session, user_id)
+    allow = list(session.exec(select(AllowList).where(AllowList.user_id == user_id)).all())
     flags = [f for f in detect(df, month, s) if not is_allowed(f, allow, month)]
     month_amounts = spend_only(df).loc[lambda d: d["month"] == month, "spend"].to_numpy(dtype=float)
 
-    existing = session.exec(select(Anomaly).where(Anomaly.month == month)).all()
+    existing = session.exec(select(Anomaly).where(Anomaly.user_id == user_id, Anomaly.month == month)).all()
     dismissed = {(a.type, a.transaction_id, a.details_json) for a in existing if a.dismissed}
     # keep explanations of flags that come back unchanged, so a re-run costs no LLM calls
     explained = {(a.type, a.transaction_id, a.details_json): (a.explanation, a.model)
                  for a in existing if not a.dismissed and a.explanation}
-    session.exec(delete(Anomaly).where(Anomaly.month == month, col(Anomaly.dismissed).is_(False)))  # type: ignore[call-overload]
+    session.exec(delete(Anomaly).where(Anomaly.user_id == user_id, Anomaly.month == month,  # type: ignore[call-overload]
+                                       col(Anomaly.dismissed).is_(False)))
     stored = []
     for f in flags:
         sev, score = severity(f, month_amounts, s)
@@ -282,7 +283,7 @@ def run_detectors(session: Session, month: str, s: Settings | None = None) -> li
         if key in dismissed:
             continue
         explanation, model = explained.get(key, (None, None))
-        a = Anomaly(transaction_id=f.transaction_id, month=month, type=f.type, severity=sev, score=score,
+        a = Anomaly(user_id=user_id, transaction_id=f.transaction_id, month=month, type=f.type, severity=sev, score=score,
                     details_json=details, explanation=explanation, model=model)
         session.add(a)
         stored.append(a)
@@ -303,11 +304,11 @@ def dismiss(session: Session, anomaly: Anomaly, allow: bool = True) -> AllowList
     if allow:
         details = json.loads(anomaly.details_json)
         if anomaly.type == "category_surge":
-            entry = AllowList(category=details.get("category"), anomaly_type=anomaly.type, month=anomaly.month,
-                              anomaly_id=anomaly.id)
+            entry = AllowList(user_id=anomaly.user_id, category=details.get("category"), anomaly_type=anomaly.type,
+                              month=anomaly.month, anomaly_id=anomaly.id)
         else:
-            entry = AllowList(merchant_clean=details.get("merchant"), anomaly_type=anomaly.type,
-                              anomaly_id=anomaly.id)
+            entry = AllowList(user_id=anomaly.user_id, merchant_clean=details.get("merchant"),
+                              anomaly_type=anomaly.type, anomaly_id=anomaly.id)
         session.add(entry)
     session.commit()
     return entry

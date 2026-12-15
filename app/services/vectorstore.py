@@ -13,7 +13,13 @@ from functools import lru_cache
 import chromadb
 from chromadb.config import Settings as ChromaSettings
 from llama_index.core.schema import TextNode
-from llama_index.core.vector_stores import VectorStoreQuery
+from llama_index.core.vector_stores import (
+    FilterCondition,
+    FilterOperator,
+    MetadataFilter,
+    MetadataFilters,
+    VectorStoreQuery,
+)
 from llama_index.vector_stores.chroma import ChromaVectorStore
 
 from app.config import get_settings
@@ -38,6 +44,7 @@ class Example:
     category: str
     source: str  # "seed" or "user"
     id: str
+    user: str = ""  # owner's user id for corrections; "" = shared seed example
 
 
 @lru_cache(maxsize=4)
@@ -76,16 +83,29 @@ def _to_cosine(similarity: float) -> float:
     return 1.0 + math.log(similarity) if similarity > 0 else -1.0
 
 
-def query_many(texts: list[str], top_k: int) -> list[list[Neighbour]]:
-    """Embed `texts` in one batch and return the top-k labelled neighbours of each."""
+def _visible_to(user_id: int) -> MetadataFilters:
+    """Shared seed examples plus this user's own corrections."""
+    return MetadataFilters(condition=FilterCondition.OR, filters=[
+        MetadataFilter(key="source", value="seed", operator=FilterOperator.EQ),
+        MetadataFilter(key="user", value=str(user_id), operator=FilterOperator.EQ),
+    ])
+
+
+def query_many(texts: list[str], top_k: int, user_id: int | None = None) -> list[list[Neighbour]]:
+    """Embed `texts` in one batch and return the top-k labelled neighbours of each.
+
+    With a user, only seeds and that user's corrections are searched, and a correction
+    hides seed examples with the same text (the user's label wins).
+    """
     if not texts:
         return []
     store = get_vector_store()
+    filters = _visible_to(user_id) if user_id is not None else None
     results: list[list[Neighbour]] = []
     for emb in embed_texts(texts):
-        res = store.query(VectorStoreQuery(query_embedding=emb, similarity_top_k=top_k))
+        res = store.query(VectorStoreQuery(query_embedding=emb, similarity_top_k=top_k, filters=filters))
         sims = res.similarities or []
-        results.append([
+        found = [
             Neighbour(
                 text=node.get_content(),
                 category=str(node.metadata.get("category", "")),
@@ -93,7 +113,9 @@ def query_many(texts: list[str], top_k: int) -> list[list[Neighbour]]:
                 source=str(node.metadata.get("source", "")),
             )
             for node, sim in zip(res.nodes or [], sims)
-        ])
+        ]
+        corrected = {n.text for n in found if n.source == "user"}
+        results.append([n for n in found if n.source == "user" or n.text not in corrected])
     return results
 
 
@@ -107,7 +129,7 @@ def add_examples(examples: list[Example]) -> int:
     nodes = [
         TextNode(
             id_=e.id, text=e.text, embedding=emb,
-            metadata={"category": e.category, "merchant": e.text, "source": e.source},
+            metadata={"category": e.category, "merchant": e.text, "source": e.source, "user": e.user},
         )
         for e, emb in zip(examples, embeddings)
     ]
@@ -120,12 +142,13 @@ def example_id(source: str, text: str, salt: str = "") -> str:
     return f"{source}:{hashlib.sha1(f'{text}|{salt}'.encode()).hexdigest()[:16]}"
 
 
-def upsert_correction(merchant_clean: str, category: str) -> None:
-    """Make a user correction the only example for this merchant string.
+def upsert_correction(merchant_clean: str, category: str, user_id: int) -> None:
+    """Store a user's correction for this merchant string, replacing their earlier one.
 
-    Removes every stored example with the same text (seed or earlier correction),
-    then stores the corrected one, so the next similar merchant votes the new way.
+    Seed examples are shared and stay; query_many lets the user's correction hide a seed
+    with the same text, so for this user the next similar merchant votes the new way.
     """
     # ChromaVectorStore.delete_nodes rejects a filter without ids, so delete on the collection
-    get_collection().delete(where={"merchant": merchant_clean})
-    add_examples([Example(merchant_clean, category, "user", example_id("user", merchant_clean))])
+    get_collection().delete(where={"$and": [{"merchant": merchant_clean}, {"user": str(user_id)}]})
+    add_examples([Example(merchant_clean, category, "user", example_id("user", merchant_clean, str(user_id)),
+                          user=str(user_id))])

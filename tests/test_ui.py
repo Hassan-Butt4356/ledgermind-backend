@@ -11,7 +11,7 @@ from sqlmodel import Session, select
 from app.db import get_engine
 from app.models import Anomaly, Correction, Transaction
 from app.services import ingest, llm, vectorstore
-from tests.fakes import fake_embed_texts
+from tests.fakes import fake_embed_texts, default_user, logged_in
 from tests.test_anomalies import load_sample_with_true_categories
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "sample_statement.csv"
@@ -26,7 +26,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr("app.main.check_provider", ok)
     monkeypatch.setattr(vectorstore, "embed_texts", fake_embed_texts)
     from app.main import app
-    return TestClient(app)
+    return logged_in(TestClient(app))
 
 
 def test_empty_dashboard_and_static(client: TestClient) -> None:

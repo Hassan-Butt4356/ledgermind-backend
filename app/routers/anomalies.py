@@ -2,10 +2,11 @@
 
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlmodel import Session, col, select
 
 from app.db import get_session
+from app.routers.auth import get_owned, uid
 from app.models import AllowList, Anomaly
 from app.routers.transactions import month_bounds
 from app.schemas import AllowListOut, AnomalyOut, AnomalyPatch
@@ -30,10 +31,11 @@ def sort_key(a: AnomalyOut) -> tuple[int, float]:
 
 
 @router.post("/run", response_model=list[AnomalyOut])
-def run(month: str = Query(..., description="YYYY-MM"), session: Session = Depends(get_session)) -> list[AnomalyOut]:
+def run(month: str = Query(..., description="YYYY-MM"), session: Session = Depends(get_session),
+        user_id: int = Depends(uid)) -> list[AnomalyOut]:
     """Run all detectors for the month and return the new flags."""
     month_bounds(month)
-    return sorted((to_out(a) for a in anomalies.run_detectors(session, month)), key=sort_key)
+    return sorted((to_out(a) for a in anomalies.run_detectors(session, user_id, month)), key=sort_key)
 
 
 @router.get("", response_model=list[AnomalyOut])
@@ -41,21 +43,21 @@ def list_anomalies(
     month: str = Query(..., description="YYYY-MM"),
     include_dismissed: bool = False,
     session: Session = Depends(get_session),
+    user_id: int = Depends(uid),
 ) -> list[AnomalyOut]:
     """Flagged items for a month, most severe first."""
     month_bounds(month)
-    stmt = select(Anomaly).where(Anomaly.month == month)
+    stmt = select(Anomaly).where(Anomaly.user_id == user_id, Anomaly.month == month)
     if not include_dismissed:
         stmt = stmt.where(col(Anomaly.dismissed).is_(False))
     return sorted((to_out(a) for a in session.exec(stmt).all()), key=sort_key)
 
 
 @router.patch("/{anomaly_id}", response_model=AnomalyOut)
-def patch(anomaly_id: int, body: AnomalyPatch, session: Session = Depends(get_session)) -> AnomalyOut:
+def patch(anomaly_id: int, body: AnomalyPatch, session: Session = Depends(get_session),
+          user_id: int = Depends(uid)) -> AnomalyOut:
     """Dismiss as expected; the merchant (or surging category) goes on the allow-list."""
-    a = session.get(Anomaly, anomaly_id)
-    if a is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "anomaly not found")
+    a = get_owned(session, Anomaly, anomaly_id, user_id, "anomaly")
     if body.dismissed and not a.dismissed:
         anomalies.dismiss(session, a, allow=body.allow)
     elif not body.dismissed and a.dismissed:
@@ -65,15 +67,13 @@ def patch(anomaly_id: int, body: AnomalyPatch, session: Session = Depends(get_se
 
 
 @router.get("/allowlist", response_model=list[AllowListOut])
-def list_allowlist(session: Session = Depends(get_session)) -> list[AllowList]:
-    """Merchants (and month-scoped categories) that detectors skip."""
-    return list(session.exec(select(AllowList).order_by(col(AllowList.id))).all())
+def list_allowlist(session: Session = Depends(get_session), user_id: int = Depends(uid)) -> list[AllowList]:
+    """Merchants (and month-scoped categories) that detectors skip for this user."""
+    return list(session.exec(select(AllowList).where(AllowList.user_id == user_id).order_by(col(AllowList.id))).all())
 
 
 @router.delete("/allowlist/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_allowlist(entry_id: int, session: Session = Depends(get_session)) -> None:
+def delete_allowlist(entry_id: int, session: Session = Depends(get_session), user_id: int = Depends(uid)) -> None:
     """Remove an allow-list entry (and un-dismiss the anomaly that created it)."""
-    entry = session.get(AllowList, entry_id)
-    if entry is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "allow-list entry not found")
+    entry = get_owned(session, AllowList, entry_id, user_id, "allow-list entry")
     anomalies.remove_allow(session, entry)

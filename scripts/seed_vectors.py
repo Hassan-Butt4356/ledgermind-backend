@@ -19,14 +19,14 @@ from app.services.seeding import SEED_CSV, seed_examples
 __all__ = ["SEED_CSV", "seed", "seed_examples"]
 
 
-def latest_corrections(session: Session) -> dict[str, str]:
-    """merchant_clean -> most recent corrected category."""
+def latest_corrections(session: Session) -> dict[tuple[str, int], str]:
+    """(merchant_clean, user_id) -> that user's most recent corrected category."""
     rows = session.exec(
-        select(Transaction.merchant_clean, Correction.new_category)
+        select(Transaction.merchant_clean, Transaction.user_id, Correction.new_category)
         .join(Transaction, col(Transaction.id) == Correction.transaction_id)
         .order_by(col(Correction.id))
     ).all()
-    return {merchant: category for merchant, category in rows}
+    return {(merchant, user_id): category for merchant, user_id, category in rows}
 
 
 def seed(reset: bool = False) -> tuple[int, int]:
@@ -37,8 +37,8 @@ def seed(reset: bool = False) -> tuple[int, int]:
     init_db()
     with Session(get_engine()) as session:
         corrections = latest_corrections(session)
-    for merchant, category in corrections.items():
-        vectorstore.upsert_correction(merchant, category)
+    for (merchant, user_id), category in corrections.items():
+        vectorstore.upsert_correction(merchant, category, user_id)
     return n_seed, len(corrections)
 
 

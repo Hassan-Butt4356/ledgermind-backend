@@ -13,7 +13,7 @@ from app.config import get_settings
 from sqlmodel import Session
 
 from app.db import fail_interrupted_jobs, get_engine, init_db
-from app.routers import anomalies, health, imports, insights, stats, transactions, ui
+from app.routers import anomalies, auth, health, imports, insights, stats, transactions, ui
 from app.services.llm import check_provider
 
 logger = logging.getLogger("ledgermind")
@@ -37,6 +37,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="LedgerMind", version="0.1.0", lifespan=lifespan)
 app.include_router(health.router)
+app.include_router(auth.router)
 app.include_router(imports.router)
 app.include_router(transactions.router)
 app.include_router(anomalies.router)

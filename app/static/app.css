@@ -112,3 +112,9 @@ progress { width: 100%; height: 10px; }
 .month-picker fieldset { display: flex; flex-wrap: wrap; gap: 4px 14px; border: 0; margin: 0; padding: 0; }
 .month-picker legend { width: 100%; padding: 0 0 4px; font-weight: 600; }
 .month-picker label.check { display: inline-flex; align-items: center; gap: 6px; }
+
+/* login page and account menu */
+.auth { max-width: 420px; margin: 40px auto; }
+.auth-form { display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+.auth-form label { display: flex; flex-direction: column; gap: 4px; }
+.account { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }

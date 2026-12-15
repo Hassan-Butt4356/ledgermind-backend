@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from app.db import get_engine, init_db
 from app.models import Category, Source, Transaction
 from app.taxonomy import CATEGORIES
+from tests.fakes import default_user, logged_in
 
 
 def test_init_db_seeds_taxonomy_idempotently() -> None:
@@ -21,8 +22,7 @@ def test_init_db_seeds_taxonomy_idempotently() -> None:
 
 
 def _txn(h: str) -> Transaction:
-    return Transaction(
-        date=date(2026, 10, 1),
+    return Transaction(user_id=default_user(), date=date(2026, 10, 1),
         raw_description="POS 4411 STARBUCKS #1234 LAHORE",
         merchant_clean="STARBUCKS",
         amount=-850.0,

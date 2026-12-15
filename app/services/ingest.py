@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from app.db import get_engine
 from app.models import ImportJob, JobStatus, Transaction
@@ -267,24 +267,25 @@ def row_hashes(rows: Sequence[ParsedRow]) -> list[str]:
 # --------------------------------------------------------------------------- storage
 
 
-def _existing_hashes(session: Session, hashes: list[str]) -> set[str]:
+def _existing_hashes(session: Session, user_id: int, hashes: list[str]) -> set[str]:
     found: set[str] = set()
     for i in range(0, len(hashes), 500):
         chunk = hashes[i : i + 500]
-        found |= set(session.exec(select(Transaction.hash).where(Transaction.hash.in_(chunk))).all())
+        found |= set(session.exec(select(Transaction.hash).where(
+            Transaction.user_id == user_id, col(Transaction.hash).in_(chunk))).all())
     return found
 
 
 def store_rows(
-    session: Session, rows: Sequence[ParsedRow], import_id: int | None, default_currency: str
+    session: Session, user_id: int, rows: Sequence[ParsedRow], import_id: int | None, default_currency: str
 ) -> tuple[list[Transaction], int]:
-    """Insert rows whose hash is new; return (new transactions, duplicates skipped)."""
+    """Insert the user's rows whose hash is new; return (new transactions, duplicates skipped)."""
     hashes = row_hashes(rows)
     for _attempt in range(3):
-        existing = _existing_hashes(session, hashes)
+        existing = _existing_hashes(session, user_id, hashes)
         new = [
             Transaction(
-                date=r.date, raw_description=r.raw_description, merchant_clean=clean_merchant(r.raw_description),
+                user_id=user_id, date=r.date, raw_description=r.raw_description, merchant_clean=clean_merchant(r.raw_description),
                 amount=r.amount, currency=r.currency or default_currency, import_id=import_id, hash=h,
             )
             for r, h in zip(rows, hashes) if h not in existing
@@ -305,9 +306,9 @@ def store_rows(
 # --------------------------------------------------------------------------- background job
 
 
-def create_job(session: Session, filename: str, rows: int) -> ImportJob:
-    """Create a queued import job."""
-    job = ImportJob(filename=filename, rows=rows)
+def create_job(session: Session, user_id: int, filename: str, rows: int) -> ImportJob:
+    """Create a queued import job for the user."""
+    job = ImportJob(user_id=user_id, filename=filename, rows=rows)
     session.add(job)
     session.commit()
     session.refresh(job)
@@ -333,7 +334,7 @@ def run_import(
             job.status = JobStatus.running
             session.add(job)
             session.commit()
-            new, dups = store_rows(session, rows, job_id, default_currency)
+            new, dups = store_rows(session, job.user_id, rows, job_id, default_currency)
             job.inserted, job.duplicates, job.progress = len(new), dups, 0.05
             session.add(job)
             session.commit()

@@ -1,6 +1,7 @@
 """SQLModel tables.
 
-The seven tables from the spec, plus `allowlist` (for "dismiss as expected").
+The seven tables from the spec, plus `allowlist` (for "dismiss as expected") and
+`users` / `auth_tokens` for accounts. Every user-owned row carries `user_id`.
 Amounts are signed: negative = money out, positive = money in.
 """
 
@@ -8,6 +9,7 @@ from datetime import date as date_type
 from datetime import datetime, timezone
 from enum import Enum
 
+from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -42,6 +44,29 @@ class Severity(str, Enum):
     high = "high"
 
 
+class User(SQLModel, table=True):
+    """An account. Passwords are stored only as scrypt hashes."""
+
+    __tablename__ = "users"
+
+    id: int | None = Field(default=None, primary_key=True)
+    email: str = Field(unique=True, index=True)  # stored lower-case
+    password_hash: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AuthToken(SQLModel, table=True):
+    """A login session. Only the SHA-256 of the bearer token is stored."""
+
+    __tablename__ = "auth_tokens"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
+    token_hash: str = Field(unique=True, index=True)
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class Category(SQLModel, table=True):
     """Fixed taxonomy of about 15 categories."""
 
@@ -59,6 +84,7 @@ class Rule(SQLModel, table=True):
     __tablename__ = "rules"
 
     id: int | None = Field(default=None, primary_key=True)
+    user_id: int | None = Field(default=None, foreign_key="users.id", index=True)  # None = built-in, for everyone
     pattern: str
     category: str = Field(foreign_key="categories.name")
     priority: int = 0
@@ -71,6 +97,7 @@ class ImportJob(SQLModel, table=True):
     __tablename__ = "import_jobs"
 
     id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
     filename: str
     rows: int = 0  # rows in the file
     inserted: int = 0  # new transactions stored
@@ -85,8 +112,10 @@ class Transaction(SQLModel, table=True):
     """One bank transaction with its category and how it was decided."""
 
     __tablename__ = "transactions"
+    __table_args__ = (UniqueConstraint("user_id", "hash"),)  # two users may import the same statement
 
     id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
     date: date_type = Field(index=True)
     raw_description: str
     merchant_clean: str = Field(index=True)
@@ -98,7 +127,7 @@ class Transaction(SQLModel, table=True):
     needs_review: bool = Field(default=False, index=True)
     model: str | None = None  # model that produced the category (rule 7)
     import_id: int | None = Field(default=None, foreign_key="import_jobs.id", index=True)
-    hash: str = Field(unique=True, index=True)
+    hash: str = Field(index=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -120,6 +149,7 @@ class Anomaly(SQLModel, table=True):
     __tablename__ = "anomalies"
 
     id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
     transaction_id: int | None = Field(default=None, foreign_key="transactions.id", index=True)
     month: str = Field(index=True)  # YYYY-MM
     type: str = Field(index=True)
@@ -136,9 +166,11 @@ class Insight(SQLModel, table=True):
     """Monthly report: the facts and the narrative are stored together."""
 
     __tablename__ = "insights"
+    __table_args__ = (UniqueConstraint("user_id", "month"),)
 
     id: int | None = Field(default=None, primary_key=True)
-    month: str = Field(unique=True, index=True)  # YYYY-MM
+    user_id: int = Field(foreign_key="users.id", index=True)
+    month: str = Field(index=True)  # report key: YYYY-MM, or several joined by commas
     facts_json: str
     narrative: str
     validated: bool = False  # True only when an LLM narrative passed the number validator
@@ -155,6 +187,7 @@ class AllowList(SQLModel, table=True):
     __tablename__ = "allowlist"
 
     id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
     merchant_clean: str | None = Field(default=None, index=True)
     category: str | None = None
     anomaly_type: str | None = None  # None = allow for every detector

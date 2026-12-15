@@ -6,15 +6,16 @@ from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session
 
 from app.db import get_session
+from app.routers.auth import uid
 from app.routers.transactions import month_bounds
 from app.services.anomalies import load_frame
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
 
-def summary(session: Session, month: str | None) -> dict[str, Any]:
-    """Months available, spend by category for `month` (default: latest) and the monthly trend."""
-    df = load_frame(session)
+def summary(session: Session, user_id: int, month: str | None) -> dict[str, Any]:
+    """The user's months, spend by category for `month` (default: latest) and the monthly trend."""
+    df = load_frame(session, user_id)
     months = sorted(df["month"].unique().tolist())
     if not months:
         return {"months": [], "month": None, "by_category": [], "trend": [], "totals": None}
@@ -44,8 +45,8 @@ def summary(session: Session, month: str | None) -> dict[str, Any]:
 
 @router.get("/summary")
 def get_summary(month: str | None = Query(None, description="YYYY-MM; default latest"),
-                session: Session = Depends(get_session)) -> dict[str, Any]:
+                session: Session = Depends(get_session), user_id: int = Depends(uid)) -> dict[str, Any]:
     """Spend by category and month-over-month trend."""
     if month:
         month_bounds(month)
-    return summary(session, month)
+    return summary(session, user_id, month)

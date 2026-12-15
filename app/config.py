@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     default_currency: str = "PKR"
     health_timeout_s: float = 5.0
     max_upload_mb: float = 10.0
+    auth_token_days: int = 30  # how long a login stays valid
+    auth_min_password: int = 8
 
     @property
     def ollama_url(self) -> str:

@@ -13,6 +13,7 @@ from app.db import get_engine
 from app.models import Anomaly
 from app.services import insights, llm
 from app.services.facts import build_facts
+from tests.fakes import default_user, logged_in
 from tests.test_anomalies import load_sample_with_true_categories
 
 SAMPLE = Path(__file__).resolve().parents[1] / "data" / "sample_statement.csv"
@@ -109,8 +110,8 @@ def facts() -> dict:
     load_sample_with_true_categories()
     with Session(get_engine()) as s:
         from app.services.anomalies import run_detectors
-        run_detectors(s, "2026-11")
-        return build_facts(s, "2026-11")
+        run_detectors(s, default_user(), "2026-11")
+        return build_facts(s, default_user(), "2026-11")
 
 
 def test_facts_are_correct_sums(facts: dict) -> None:
@@ -156,7 +157,7 @@ def test_insight_uses_insights_model_and_stores_it(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(llm, "complete", fake)
     with Session(get_engine()) as s:
-        ins = insights.generate_insight(s, "2026-11")
+        ins = insights.generate_insight(s, default_user(), "2026-11")
         assert (ins.validated, ins.model, ins.status.value) == (True, "big:30b", "done")
         assert set(models) == {"big:30b"}
         expl = s.exec(select(Anomaly)).all()
@@ -168,7 +169,7 @@ def test_insight_falls_back_to_template_when_llm_invents(monkeypatch: pytest.Mon
     load_sample_with_true_categories()
     monkeypatch.setattr(llm, "complete", lambda p, m: "You saved PKR 123,456,789!")
     with Session(get_engine()) as s:
-        ins = insights.generate_insight(s, "2026-11")
+        ins = insights.generate_insight(s, default_user(), "2026-11")
         assert ins.validated is False and ins.model is None
         assert ins.rejected_for == "123,456,789"
         assert ins.narrative.startswith("## Summary")
@@ -184,7 +185,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     monkeypatch.setattr("app.main.check_provider", ok)
     from app.main import app
-    return TestClient(app)
+    return logged_in(TestClient(app))
 
 
 def test_insights_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -232,8 +233,8 @@ def test_single_month_report_names_the_month(facts: dict) -> None:
 def test_multi_month_facts_combine_and_break_down() -> None:
     load_sample_with_true_categories()
     with Session(get_engine()) as s:
-        oct_, nov = build_facts(s, "2026-10"), build_facts(s, "2026-11")
-        both = build_facts(s, ["2026-11", "2026-10"])  # order does not matter
+        oct_, nov = build_facts(s, default_user(), "2026-10"), build_facts(s, default_user(), "2026-11")
+        both = build_facts(s, default_user(), ["2026-11", "2026-10"])  # order does not matter
     assert both["period"] == "October and November 2026" and both["months"] == ["2026-10", "2026-11"]
     assert both["spending"] == round(oct_["spending"] + nov["spending"], 2)
     assert [(m["month_name"], m["spending"]) for m in both["by_month"]] == [

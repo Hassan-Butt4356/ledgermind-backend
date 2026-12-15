@@ -86,9 +86,10 @@ def recurring(df: pd.DataFrame, month: str, s: Settings) -> dict[str, Any]:
     return {"items": items, "monthly_total": _money(sum(r["amount"] for r in items)), "count": len(items)}
 
 
-def month_anomalies(session: Session, months: list[str]) -> list[dict[str, Any]]:
-    """Undismissed anomalies of these months with their evidence numbers."""
-    rows = session.exec(select(Anomaly).where(col(Anomaly.month).in_(months), col(Anomaly.dismissed).is_(False))
+def month_anomalies(session: Session, user_id: int, months: list[str]) -> list[dict[str, Any]]:
+    """The user's undismissed anomalies of these months with their evidence numbers."""
+    rows = session.exec(select(Anomaly).where(Anomaly.user_id == user_id, col(Anomaly.month).in_(months),
+                                              col(Anomaly.dismissed).is_(False))
                         .order_by(col(Anomaly.score).desc())).all()
     return [{"id": a.id, "type": a.type, "severity": a.severity.value, **json.loads(a.details_json)} for a in rows]
 
@@ -121,7 +122,7 @@ def _change_vs_previous(df: pd.DataFrame, month: str) -> dict[str, Any]:
     }
 
 
-def build_facts(session: Session, months: str | list[str], s: Settings | None = None) -> dict[str, Any]:
+def build_facts(session: Session, user_id: int, months: str | list[str], s: Settings | None = None) -> dict[str, Any]:
     """Build the facts JSON for one month ('2026-11') or several (['2026-10', '2026-11']).
 
     One month also compares with the month before; several add a per-month breakdown.
@@ -129,11 +130,12 @@ def build_facts(session: Session, months: str | list[str], s: Settings | None = 
     """
     s = s or get_settings()
     months = sorted({months} if isinstance(months, str) else set(months))
-    df = load_frame(session)
+    df = load_frame(session, user_id)
     cur = df[df["month"].isin(months)]
     if cur.empty:
         raise ValueError(f"no transactions in {', '.join(months)}")
-    currency = session.exec(select(Transaction.currency).limit(1)).first() or s.default_currency
+    currency = (session.exec(select(Transaction.currency).where(Transaction.user_id == user_id).limit(1)).first()
+                or s.default_currency)
     t = totals(cur)
     facts: dict[str, Any] = {"period": period_name(months), "months": months, "currency": currency, **t}
     if len(months) == 1:
@@ -160,5 +162,5 @@ def build_facts(session: Session, months: str | list[str], s: Settings | None = 
         "by_category": cats,
         "top_merchants": merchants,
         "recurring": recurring(df, months[-1], s),  # as of the latest month in the period
-        "anomalies": month_anomalies(session, months),
+        "anomalies": month_anomalies(session, user_id, months),
     }
