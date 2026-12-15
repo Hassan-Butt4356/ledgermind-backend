@@ -30,6 +30,15 @@ def test_files_are_up_to_date_with_generator(truth: list[gen.Row]) -> None:
     assert [list(r.values()) for r in _read("seed_labelled.csv")] == gen.build_seed()
 
 
+def test_history_file_is_reproducible_and_ends_at_the_statement_opening_balance() -> None:
+    history = gen.build_history(Settings())
+    opening = gen.OPENING_BALANCE - sum(r.amount for r in history)
+    on_disk = [list(r.values()) for r in _read("sample_history.csv")]
+    assert on_disk == gen.statement_csv_rows(history, opening)
+    assert {r.month for r in history} == {"2026-05", "2026-06", "2026-07", "2026-08"}
+    assert float(on_disk[-1][4]) == gen.OPENING_BALANCE
+
+
 def test_statement_shape(truth: list[gen.Row]) -> None:
     rows = _read("sample_statement.csv")
     assert 280 <= len(rows) <= 320

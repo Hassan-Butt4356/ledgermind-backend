@@ -309,6 +309,7 @@ app/
   templates/, static/  Jinja2 + HTMX pages, Chart.js (vendored, no CDN at runtime)
 data/
   sample_statement.csv   3 months of synthetic transactions with planted anomalies
+  sample_history.csv     optional: 4 earlier months (May-Aug 2026), import first for a 7-month view
   seed_labelled.csv      200 labelled rows (150 train / 50 held-out test)
   PLANTED.md             the planted anomalies and why each fires
 scripts/

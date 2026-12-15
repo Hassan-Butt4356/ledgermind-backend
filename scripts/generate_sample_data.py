@@ -35,6 +35,10 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 RNG_SEED = 20261215
 MONTHS: list[tuple[int, int]] = [(2026, 9), (2026, 10), (2026, 11)]
 OPENING_BALANCE = 400_000.00
+# Optional earlier history (data/sample_history.csv): ordinary months with no planted anomalies.
+# Import it with sample_statement.csv for a 7-month view; its balance ends at OPENING_BALANCE.
+HISTORY_MONTHS: list[tuple[int, int]] = [(2026, 5), (2026, 6), (2026, 7), (2026, 8)]
+HISTORY_SEED = RNG_SEED + 1
 STATEMENT_HEADER = ["Date", "Description", "Debit", "Credit", "Balance"]
 SEED_HEADER = ["description", "amount", "category", "split", "novel"]
 
@@ -163,6 +167,12 @@ OVERRIDES: dict[tuple[tuple[int, int], str], tuple[int, float]] = {
 }
 # Budget reserved for a planted row inside its category (keeps Nov Dining from surging).
 RESERVED: dict[tuple[tuple[int, int], str], float] = {(NOV, "Dining"): PLANTED_OUTLIER[2]}
+
+# Electricity peaks in summer; May..Aug amounts for the history file.
+HISTORY_BILLS: dict[str, tuple[float, ...]] = {
+    LESCO.clean: (-21450, -24380, -23910, -20670),
+    SNGPL.clean: (-1350, -1290, -1240, -1310),  # within PRICE_HIKE_PCT: no accidental hike
+}
 
 # Fixed monthly rows: (merchant, day, amount per month). Income is positive.
 FIXED: list[tuple[Merchant, int, tuple[float, float, float]]] = [
@@ -307,9 +317,24 @@ def build_statement(settings: Settings) -> list[Row]:
     return rows
 
 
-def statement_csv_rows(rows: list[Row]) -> list[list[str]]:
+def build_history(settings: Settings) -> list[Row]:
+    """Four ordinary months before the statement; bills use the September amounts except the summer
+    electricity and gas, which follow HISTORY_BILLS."""
+    rng = random.Random(HISTORY_SEED)
+    rows: list[Row] = []
+    for i, ym in enumerate(HISTORY_MONTHS):
+        month = fixed_rows(ym, 0, rng)
+        for r in month:
+            r.amount = HISTORY_BILLS.get(r.clean, (r.amount,) * len(HISTORY_MONTHS))[i]
+        rows += month + variable_rows(ym, rng, first_month=i == 0)
+    fix_accidental_duplicates(rows, settings.duplicate_window_hours // 24)
+    rows.sort(key=lambda r: (r.date, r.description))
+    return rows
+
+
+def statement_csv_rows(rows: list[Row], opening: float = OPENING_BALANCE) -> list[list[str]]:
     """Bank-style rows: separate Debit/Credit columns and a running balance."""
-    balance = OPENING_BALANCE
+    balance = opening
     out = []
     for r in rows:
         balance += r.amount
@@ -603,6 +628,13 @@ def main() -> None:
     seed = build_seed()
     write_csv(DATA_DIR / "seed_labelled.csv", SEED_HEADER, seed)
     (DATA_DIR / "PLANTED.md").write_text(planted_markdown(rows, s), encoding="utf-8", newline="\n")
+    history = build_history(s)
+    opening = OPENING_BALANCE - sum(r.amount for r in history)
+    write_csv(DATA_DIR / "sample_history.csv", STATEMENT_HEADER, statement_csv_rows(history, opening))
+    combined = history + rows
+    for ym in HISTORY_MONTHS + MONTHS:
+        month = f"{ym[0]:04d}-{ym[1]:02d}"
+        print(f"{month} reference flags with history: {sorted(reference_flags(combined, s, month)) or 'none'}")
     nov = set(reference_flags(rows, s, "2026-11"))
     oct_ = set(reference_flags(rows, s, "2026-10"))
     print(f"statement rows: {len(rows)}  seed rows: {len(seed)}")

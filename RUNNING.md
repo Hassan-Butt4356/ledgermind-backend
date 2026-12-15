@@ -16,7 +16,8 @@ uv run uvicorn app.main:app --reload
 
 Open http://localhost:8000, then:
 
-1. **Upload**: choose `data/sample_statement.csv` and click **Import and categorize**.
+1. **Upload**: choose `data/sample_statement.csv` and click **Import and categorize**. For a longer, 7-month
+   history, import `data/sample_history.csv` (May-Aug 2026) as well.
 2. **Dashboard**: click **Run detectors**, then **Generate report**.
 
 If port 8000 is busy, add `--port 8080` and open http://localhost:8080 instead.
