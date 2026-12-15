@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/*.db
+data/*.db-journal
+data/chroma/
+data/eval/chroma/
+
+# private, kept local only
+SPEC.md
+SPEC.pdf
+BUGS.md
