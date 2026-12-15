@@ -1,7 +1,7 @@
 # Running LedgerMind
 
-All commands run from the backend folder (`cd LedgerMind/ledgermind-backend`). The web app lives in
-`../ledgermind-frontend`.
+All commands run from this repository's folder (`cd LedgerMind`). The web app is a separate repository,
+[ledgermind-frontend](https://github.com/Hassan-Butt4356/ledgermind-frontend); the steps below clone it next to this one.
 
 ## Option 1: Local, with your own Ollama (quickest)
 
@@ -19,6 +19,7 @@ The API is now at http://localhost:8000 (docs at http://localhost:8000/docs). St
 terminal:
 
 ```bash
+git clone https://github.com/Hassan-Butt4356/ledgermind-frontend.git ../ledgermind-frontend
 cd ../ledgermind-frontend
 cp .env.example .env.local                 # BACKEND_URL=http://localhost:8000
 npm install
@@ -46,7 +47,7 @@ docker compose logs -f ollama-init         # first run only: watch the models do
 ```
 
 The API is at http://localhost:8000; `/health` returns 503 until the model download finishes, then 200. Run the
-frontend with `npm run dev` as above, or build its Docker image (see `../ledgermind-frontend/README.md`).
+frontend with `npm run dev` as above, or build its Docker image (see the frontend's README).
 
 With `DEBUG=true` in `.env`, the app container uses the Ollama already running on your machine (and the models
 you pulled there), so nothing is downloaded. Use `DEBUG=false` on a server, where the bundled ollama container
