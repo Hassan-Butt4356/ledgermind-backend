@@ -112,7 +112,7 @@ docker compose logs -f ollama-init               # first run: model download (~5
 docker compose down                              # stop (add -v to delete models and data)
 
 # Tests, eval and maintenance
-uv run pytest                                                   # 111 tests, no Ollama needed
+uv run pytest                                                   # 118 tests, no Ollama needed
 uv run python -m scripts.eval_categorizer                       # accuracy eval with LLM_MODEL
 uv run python -m scripts.eval_categorizer --model qwen3:30b-a3b # compare another model
 uv run python -m scripts.seed_vectors --reset                   # re-embed seeds after changing EMBED_MODEL
@@ -185,8 +185,9 @@ Interactive docs at http://localhost:8000/docs.
 | PATCH | `/anomalies/{id}` | Dismiss as expected (allow-lists the merchant; for surges, the category for that month). `{"dismissed": false}` undoes it |
 | GET | `/anomalies/allowlist` | Allow-list entries |
 | DELETE | `/anomalies/allowlist/{id}` | Remove an entry (and un-dismiss the anomaly that created it) |
-| POST | `/insights/{month}` | Build facts, generate and validate the narrative (background; `?sync=true` to wait) |
-| GET | `/insights/{month}` | Report + facts |
+| POST | `/insights/{month}` | Build facts, generate and validate the narrative (background; `?sync=true` to wait). `{month}` may list several: `2026-10,2026-11` |
+| POST | `/insights?months=2026-10&months=2026-11` | One report for the selected months together; no `months` = the latest 2 months |
+| GET | `/insights/{month}` | Report + facts (same keys as above) |
 | GET | `/stats/summary?month=` | Chart data |
 | GET | `/health` | App, DB and model provider status |
 
@@ -251,7 +252,9 @@ October are clean.
 
 ## Insights and the number validator
 
-1. `app/services/facts.py` builds one JSON object: income, spending, net, savings rate, spend by category with share
+1. `app/services/facts.py` builds one JSON object for the period (one month, or several picked on the dashboard;
+   nothing picked means the latest 2 months). It names the period ("October and November 2026") so the report
+   never says "this month", and for several months adds a per-month breakdown. It holds income, spending, net, savings rate, spend by category with share
    and month-over-month change, top 5 merchants, recurring charges and their total, and the month's anomalies.
 2. The insights prompt (`app/prompts/insights.txt`) asks for a 2-sentence summary, 3-5 observations, the anomalies
    explained and 2 suggestions, using only numbers from the facts.
@@ -325,7 +328,7 @@ tests/                     pytest suite (no Ollama needed: fake embeddings and L
 uv run pytest
 ```
 
-111 tests, no Ollama required: embeddings are a deterministic character-trigram hash stored in a real Chroma
+118 tests, no Ollama required: embeddings are a deterministic character-trigram hash stored in a real Chroma
 instance, and the LLM is scripted. They cover config, ingest and dedup, every cascade stage with its retries, the
 correction loop, the eval metrics, all five detectors against the planted anomalies, the facts arithmetic, the
 number validator, the template fallback, the API and the UI partials.

@@ -52,6 +52,8 @@ ATTR_FACTS = {"month": "2026-11", "spending": 373553.0, "spending_change_pct": 6
      "Spending rose 6.1% overall.",
      "Spending rose 6.1%, driven by Entertainment.",          # global number before the entity
      "Entertainment reached PKR 22,795, up 200.7%.",
+     "Entertainment spending surged 200.7% to PKR 22,795.",
+     "Charges include PKR 30,100 for Dining and PKR 1,499 for Netflix.",  # name after the number
      "Entertainment surged while total spending rose 6.1%.",   # a month-level word makes it global
      "Netflix charged PKR 1,499 on 5 November 2026.",
      "Netflix charged PKR 1,499 on November 5th.",
@@ -70,7 +72,8 @@ def test_validator_accepts_correct_attribution_and_dates(text: str) -> None:
      ("Dining was three times Netflix.", ["three"]),                    # B2: number words
      ("Entertainment spending doubled.", ["doubled"]),
      ("Entertainment surged to PKR 22,795 (6.1%).", ["6.1% (not entertainment's)"]),  # B3
-     ("Dining reached PKR 22,795.", ["22,795 (not dining's)"])],
+     ("Dining reached PKR 22,795.", ["22,795 (not dining's)"]),
+     ("Dining spending increased by 6.1%.", ["6.1% (not dining's)"])],  # seen in a live report
 )
 def test_validator_rejects_glued_word_date_and_misattributed_numbers(text: str, bad: list[str]) -> None:
     assert insights.invalid_numbers(text, ATTR_FACTS) == bad
@@ -207,3 +210,48 @@ def test_insights_api_records_failure(client: TestClient) -> None:
         client.post("/insights/2026-05")
         got = client.get("/insights/2026-05").json()
         assert got["status"] == "failed" and "no transactions" in got["error"]
+
+
+def test_period_names() -> None:
+    from app.services.facts import period_name
+    assert period_name(["2026-11"]) == "November 2026"
+    assert period_name(["2026-10", "2026-11"]) == "October and November 2026"
+    assert period_name(["2026-09", "2026-10", "2026-11"]) == "September, October and November 2026"
+    assert period_name(["2025-12", "2026-01"]) == "December 2025 and January 2026"
+
+
+def test_single_month_report_names_the_month(facts: dict) -> None:
+    assert facts["period"] == "November 2026" and facts["previous_month_name"] == "October 2026"
+    report = insights.template_report(facts)
+    assert "In November 2026 you received" in report and "this month" not in report
+
+
+def test_multi_month_facts_combine_and_break_down() -> None:
+    load_sample_with_true_categories()
+    with Session(get_engine()) as s:
+        oct_, nov = build_facts(s, "2026-10"), build_facts(s, "2026-11")
+        both = build_facts(s, ["2026-11", "2026-10"])  # order does not matter
+    assert both["period"] == "October and November 2026" and both["months"] == ["2026-10", "2026-11"]
+    assert both["spending"] == round(oct_["spending"] + nov["spending"], 2)
+    assert [(m["month_name"], m["spending"]) for m in both["by_month"]] == [
+        ("October 2026", oct_["spending"]), ("November 2026", nov["spending"])]
+    assert both["by_month"][1]["spending_change_pct"] == nov["spending_change_pct"]
+    assert "previous_month" not in both and "change_pct" not in both["by_category"][0]
+    report = insights.template_report(both)
+    assert "October and November 2026" in report and "- October 2026: income" in report
+    assert insights.invalid_numbers(report, both) == []
+
+
+def test_insights_api_for_selected_months(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    prompts: list[str] = []
+    monkeypatch.setattr(llm, "complete", lambda p, m: prompts.append(p) or "## Summary\nAll good.")
+    with client:
+        load_sample_with_true_categories()
+        latest = client.post("/insights", params={"sync": True}).json()  # none selected: latest two
+        assert latest["month"] == "2026-10,2026-11" and latest["status"] == "done"
+        assert latest["facts"]["period"] == "October and November 2026"
+        assert 'covering October and November 2026' in prompts[-1] and "## Month by month" in prompts[-1]
+        picked = client.post("/insights", params={"months": ["2026-11", "2026-09"], "sync": True}).json()
+        assert picked["month"] == "2026-09,2026-11"
+        assert client.get("/insights/2026-11,2026-09").json()["facts"]["period"] == "September and November 2026"
+        assert client.post("/insights", params={"months": ["2026-13"]}).status_code == 422

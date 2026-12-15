@@ -19,7 +19,7 @@ from app.config import Settings, get_settings
 from app.models import Anomaly, Insight, JobStatus
 from app.services import anomalies as anomaly_service
 from app.services import llm
-from app.services.facts import build_facts
+from app.services.facts import build_facts, month_name
 
 logger = logging.getLogger("ledgermind.insights")
 
@@ -56,6 +56,8 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 # words that make the whole month (not a category or merchant) the subject of a number
 _GLOBAL_TERMS = re.compile(r"\b(spending|spent|spend|income|earned|savings|saved|net|overall|total|in all|"
                            r"recurring|transactions)\b", re.I)
+_NAMED_AFTER = re.compile(r"[\s%)]*(?:for|at|from|to|on|in|by|with)\s+(?:the\s+)?", re.I)
+_OWN_SPEND = re.compile(r"^\s+(spending|spend|expenses|costs)\b", re.I)
 _ENTITY_KEYS = ("category", "merchant")
 
 
@@ -205,24 +207,34 @@ def misattributed_numbers(text: str, facts: dict[str, Any]) -> list[str]:
                           re.I)
     bad: list[str] = []
     for sentence in _SENTENCE.split(text):
-        mentions = [(m.end(), aliases[m.group().lower()]) for m in alias_re.finditer(sentence)]
+        found = list(alias_re.finditer(sentence))
+        mentions = [(x.end(), aliases[x.group().lower()]) for x in found]
         for m in NUMBER_RE.finditer(sentence):
             before = [(end, ent) for end, ent in mentions if end <= m.start()]
-            if not before:
+            # "PKR 1,499 for Netflix": a name right after the number is its subject too
+            after = [aliases[x.group().lower()] for x in found
+                     if x.start() >= m.end() and _NAMED_AFTER.fullmatch(sentence[m.end():x.start()])][:1]
+            if not before and not after:
                 continue
-            end, subject = before[-1]
-            if _GLOBAL_TERMS.search(sentence[end:m.start()]):
-                continue
+            subjects = set(after)
+            if before:
+                end, subject = before[-1]
+                # "Dining spending rose 6.1%": a spend word right after the name still means that category
+                between = _OWN_SPEND.sub("", sentence[end:m.start()], count=1)
+                if _GLOBAL_TERMS.search(between) and not after:
+                    continue
+                if not _GLOBAL_TERMS.search(between):
+                    subjects.add(subject)
             token = m.group().strip()
             is_pct = sentence[m.end():m.end() + 2].lstrip().startswith("%")
             shown, places = _value(token), _decimals(token)
             holders = [o for v, o in owners if round(v, places) == round(shown, places)]
             if not holders:
                 continue  # an invented number: invalid_numbers reports it
-            if any(subject in o for o in holders):
+            if any(subj in o for subj in subjects for o in holders):
                 continue
             if is_pct or all(o for o in holders):
-                bad.append(f"{token}{'%' if is_pct else ''} (not {subject}'s)")
+                bad.append(f"{token}{'%' if is_pct else ''} (not {' or '.join(sorted(subjects))}'s)")
     return list(dict.fromkeys(bad))
 
 
@@ -299,17 +311,20 @@ def template_report(facts: dict[str, Any]) -> str:
     c = facts["currency"]
     cats = facts["by_category"]
     lines = ["## Summary",
-             f"In {facts['month']} you received {_fmt(facts['income'], c)} of income and spent "
+             f"In {facts['period']} you received {_fmt(facts['income'], c)} of income and spent "
              f"{_fmt(facts['spending'], c)}, leaving {_fmt(facts['net'], c)}. "
              f"Your savings rate was {_fmt(facts['savings_rate_pct'])}%.", "", "## Observations"]
     if cats:
         top = cats[0]
         lines.append(f"- {top['category']} was the largest category at {_fmt(top['total'], c)} "
                      f"({_fmt(top['share_pct'])}% of spending).")
-    if facts["spending_change_pct"] is not None:
+    if facts.get("spending_change_pct") is not None:
         lines.append(f"- Spending changed {_fmt(facts['spending_change_pct'])}% from "
-                     f"{_fmt(facts['previous_month_spending'], c)} in {facts['previous_month']}.")
-    movers = [x for x in cats if x["change_pct"] is not None]
+                     f"{_fmt(facts['previous_month_spending'], c)} in {facts['previous_month_name']}.")
+    for m in facts.get("by_month", []):
+        lines.append(f"- {m['month_name']}: income {_fmt(m['income'], c)}, spending {_fmt(m['spending'], c)}, "
+                     f"net {_fmt(m['net'], c)}.")
+    movers = [x for x in cats if x.get("change_pct") is not None]
     if movers:
         m = max(movers, key=lambda x: abs(x["change_pct"]))
         lines.append(f"- {m['category']} moved the most: {_fmt(m['change_pct'])}% vs last month.")
@@ -317,9 +332,10 @@ def template_report(facts: dict[str, Any]) -> str:
         t = facts["top_merchants"][0]
         lines.append(f"- Top merchant: {t['merchant']} with {_fmt(t['total'], c)} over {t['transactions']} transactions.")
     rec = facts["recurring"]
-    lines.append(f"- {rec['count']} recurring charges cost {_fmt(rec['monthly_total'], c)} this month.")
+    lines.append(f"- {rec['count']} recurring charges cost {_fmt(rec['monthly_total'], c)} in "
+                 f"{month_name(facts['months'][-1])}.")
     lines += ["", "## Unusual activity"]
-    lines += [f"- {template_explanation(a, c)}" for a in facts["anomalies"]] or ["Nothing unusual this month."]
+    lines += [f"- {template_explanation(a, c)}" for a in facts["anomalies"]] or [f"Nothing unusual in {facts['period']}."]
     lines += ["", "## Suggestions",
               "- Review the flagged items above and dismiss the ones you expected.",
               "- Check your recurring charges and cancel any you no longer use."]
@@ -366,17 +382,27 @@ def mark_running(session: Session, month: str) -> Insight:
     return ins
 
 
-def generate_insight(session: Session, month: str, s: Settings | None = None) -> Insight:
-    """Build facts, explain anomalies, write and validate the narrative, store everything."""
+def period_key(months: Iterable[str]) -> str:
+    """Months -> the key a report is stored under: '2026-11' or '2026-10,2026-11'."""
+    return ",".join(sorted(set(months)))
+
+
+def generate_insight(session: Session, period: str, s: Settings | None = None) -> Insight:
+    """Build facts for the period ('2026-11' or '2026-10,2026-11'), explain anomalies, write and
+    validate the narrative, store everything under the period key."""
     s = s or get_settings()
     model = s.insights_model
-    # always re-detect so the report reflects the current data; unchanged flags keep their explanations
-    anomaly_service.run_detectors(session, month, s)
-    facts = build_facts(session, month, s)
-    explain_anomalies(session, month, facts["currency"], model)
-    facts = build_facts(session, month, s)
+    months = period.split(",")
+    for m in months:
+        # always re-detect so the report reflects the current data; unchanged flags keep their explanations
+        anomaly_service.run_detectors(session, m, s)
+    facts = build_facts(session, months, s)
+    for m in months:
+        explain_anomalies(session, m, facts["currency"], model)
+    facts = build_facts(session, months, s)
+    month = period
 
-    variables = {"month": month, "currency": facts["currency"], "facts": json.dumps(facts, indent=1)}
+    variables = {"period": facts["period"], "currency": facts["currency"], "facts": json.dumps(facts, indent=1)}
     narrative, bad = generate_checked(llm.load_prompt("insights"), variables, facts, model)
     ins = _get_or_create(session, month)
     if narrative:

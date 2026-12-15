@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     debug: bool = False  # true: inside Docker, use the host's Ollama and its models, not the ollama container
     ollama_docker_url: str | None = None  # set by docker-compose: the ollama container's URL
+    # llm_model: str = "qwen3:30b-a3b"
     llm_model: str = "qwen3:4b-instruct-2507-q8_0"
     llm_model_insights: str | None = None
     llm_temperature: float = 0.1

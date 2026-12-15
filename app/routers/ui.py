@@ -14,11 +14,12 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.models import Anomaly, ImportJob, Insight, Transaction
 from app.routers.anomalies import sort_key, to_out
-from app.routers.insights import _generate
+from app.routers.insights import DEFAULT_MONTHS, _generate, resolve_period
 from app.routers.stats import summary
 from app.routers.transactions import filtered, month_bounds
 from app.schemas import ColumnMapping
 from app.services import anomalies, categorizer, ingest, insights
+from app.services.facts import month_name, period_name
 from app.taxonomy import CATEGORIES
 
 router = APIRouter(include_in_schema=False)
@@ -86,15 +87,14 @@ def dashboard(request: Request, month: str | None = None, session: Session = Dep
         month_bounds(month)
     stats = summary(session, month)
     month = stats["month"]
-    insight = session.exec(select(Insight).where(Insight.month == month)).first() if month else None
     chart = {
         "slots": list(CHART_SLOTS),
         "by_category": stats["by_category"],
         "trend": stats["trend"],
     }
     return render(request, "dashboard.html", session, stats=stats, month=month, chart_json=json.dumps(chart),
-                  anomalies=_anomaly_cards(session, month) if month else [], insight=insight,
-                  facts=json.loads(insight.facts_json) if insight else None)
+                  anomalies=_anomaly_cards(session, month) if month else [],
+                  **(insight_context(session, month) if month else {"insight": None}))
 
 
 @router.post("/ui/anomalies/run", response_class=HTMLResponse)
@@ -115,22 +115,43 @@ def ui_dismiss(anomaly_id: int, session: Session = Depends(get_session)) -> HTML
     return HTMLResponse("")
 
 
+def insight_context(session: Session, period: str) -> dict[str, Any]:
+    """Template variables for the report card of a period key ('2026-11' or '2026-10,2026-11')."""
+    ins = session.exec(select(Insight).where(Insight.month == period)).first()
+    months = period.split(",")
+    return {"insight": ins, "facts": json.loads(ins.facts_json) if ins and ins.facts_json != "{}" else None,
+            "period": period, "period_name": period_name(months), "selected": months,
+            "all_months": [(m, month_name(m)) for m in summary(session, None)["months"]],
+            "default_months": DEFAULT_MONTHS}
+
+
+def insight_panel(request: Request, session: Session, period: str) -> HTMLResponse:
+    """The report card for a period key, with the month picker."""
+    return render(request, "partials/insight.html", session, **insight_context(session, period))
+
+
+@router.post("/ui/insights", response_class=HTMLResponse)
+async def ui_generate_for_months(request: Request, background: BackgroundTasks,
+                                 session: Session = Depends(get_session)) -> HTMLResponse:
+    """Generate a report for the ticked months (none ticked = the latest two)."""
+    months = [str(m) for m in (await request.form()).getlist("months")]
+    return ui_generate_insight(request, ",".join(months), background, session)
+
+
 @router.post("/ui/insights/{month}", response_class=HTMLResponse)
 def ui_generate_insight(request: Request, month: str, background: BackgroundTasks,
                         session: Session = Depends(get_session)) -> HTMLResponse:
     """Start report generation; the returned partial polls until it is done."""
-    month_bounds(month)
-    ins = insights.mark_running(session, month)
-    background.add_task(_generate, month)
-    return render(request, "partials/insight.html", session, insight=ins, facts=None, month=month)
+    period = resolve_period(session, [m for m in month.split(",") if m])
+    insights.mark_running(session, period)
+    background.add_task(_generate, period)
+    return insight_panel(request, session, period)
 
 
 @router.get("/ui/insights/{month}", response_class=HTMLResponse)
 def ui_insight(request: Request, month: str, session: Session = Depends(get_session)) -> HTMLResponse:
     """Insight panel (polled while running)."""
-    ins = session.exec(select(Insight).where(Insight.month == month)).first()
-    facts = json.loads(ins.facts_json) if ins and ins.facts_json != "{}" else None
-    return render(request, "partials/insight.html", session, insight=ins, facts=facts, month=month)
+    return insight_panel(request, session, resolve_period(session, month.split(",")))
 
 
 # --------------------------------------------------------------------------- transactions

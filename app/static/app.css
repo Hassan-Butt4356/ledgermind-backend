@@ -106,3 +106,9 @@ progress { width: 100%; height: 10px; }
 .empty { text-align: center; padding: 64px 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 @media (max-width: 800px) { .tiles { grid-template-columns: 1fr 1fr; } .grid2 { grid-template-columns: 1fr; } .local { display: none; } }
+
+/* report month picker */
+.month-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.month-picker fieldset { display: flex; flex-wrap: wrap; gap: 4px 14px; border: 0; margin: 0; padding: 0; }
+.month-picker legend { width: 100%; padding: 0 0 4px; font-weight: 600; }
+.month-picker label.check { display: inline-flex; align-items: center; gap: 6px; }

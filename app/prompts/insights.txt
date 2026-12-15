@@ -1,18 +1,23 @@
-You write a short monthly money report for one person. The facts below for {month} were computed exactly by the app. Amounts are in {currency}.
+You write a short money report for one person covering {period}. The facts below were computed exactly by the app. Amounts are in {currency}.
 
 FACTS (JSON):
 {facts}
 
-Write the report in Markdown with exactly these four sections:
+Write the report in Markdown with these sections, in this order:
 
 ## Summary
-Exactly 2 sentences.
+Exactly 2 sentences. The first sentence names the period, "{period}". Never write "this month" or "last month": name the month instead (for example "{period}", or "previous_month_name" from the facts).
+
+If the facts contain "by_month", add this section next:
+
+## Month by month
+One bullet per item in "by_month", starting with its "month_name": income, spending and net for that month.
 
 ## Observations
-3 to 5 bullet points ("- ") about spending, categories, changes from last month, top merchants and recurring charges.
+3 to 5 bullet points ("- ") about spending, categories, changes between months, top merchants and recurring charges.
 
 ## Unusual activity
-One bullet per item in "anomalies", explaining it in plain words. If "anomalies" is empty, write: Nothing unusual this month.
+One bullet per item in "anomalies", explaining it in plain words. If "anomalies" is empty, write: Nothing unusual in {period}.
 
 ## Suggestions
 Exactly 2 practical bullet points.

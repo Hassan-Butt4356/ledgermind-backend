@@ -123,3 +123,17 @@ def test_markdown_is_escaped() -> None:
     from app.routers.ui import md_to_html
     assert md_to_html("## Hi\n<script>x</script>\n- a & b") == (
         "<h3>Hi</h3>\n<p>&lt;script&gt;x&lt;/script&gt;</p>\n<ul>\n<li>a &amp; b</li>\n</ul>")
+
+
+def test_report_month_picker(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(llm, "complete", lambda p, m: "## Summary\nFine.")
+    with client:
+        load_sample_with_true_categories()
+        page = client.get("/").text
+        assert "Report: November 2026" in page and 'value="2026-09"' in page and "latest 2 months" in page
+        none_ticked = client.post("/ui/insights", data={}).text
+        assert "Report: October and November 2026" in none_ticked
+        ticked = client.post("/ui/insights", data={"months": ["2026-09", "2026-11"]}).text
+        assert "Report: September and November 2026" in ticked
+        done = client.get("/ui/insights/2026-09,2026-11").text
+        assert "<td>September 2026</td>" in done and "Every number checked" in done

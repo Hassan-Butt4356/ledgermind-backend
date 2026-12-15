@@ -1,9 +1,10 @@
-"""Monthly facts: every number the insights report may use, computed with pandas.
+"""Report facts for one or more months: every number the insights report may use, computed with pandas.
 
 The facts object is the only thing the LLM sees, and the number validator checks the
 narrative against it.
 """
 
+import calendar
 import json
 from typing import Any
 
@@ -23,6 +24,22 @@ def _money(x: float) -> float:
 
 def _pct(part: float, whole: float) -> float | None:
     return round(part / whole * 100, 1) if whole else None
+
+
+def month_name(month: str) -> str:
+    """'2026-11' -> 'November 2026'."""
+    return f"{calendar.month_name[int(month[5:])]} {month[:4]}"
+
+
+def period_name(months: list[str]) -> str:
+    """['2026-10', '2026-11'] -> 'October and November 2026' (sorted input)."""
+    if len(months) == 1:
+        return month_name(months[0])
+    if len({m[:4] for m in months}) == 1:
+        names = [calendar.month_name[int(m[5:])] for m in months]
+        return f"{', '.join(names[:-1])} and {names[-1]} {months[0][:4]}"
+    names = [month_name(m) for m in months]
+    return f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def previous_month(month: str) -> str:
@@ -66,31 +83,19 @@ def recurring(df: pd.DataFrame, month: str, s: Settings) -> dict[str, Any]:
     return {"items": items, "monthly_total": _money(sum(r["amount"] for r in items)), "count": len(items)}
 
 
-def month_anomalies(session: Session, month: str) -> list[dict[str, Any]]:
-    """Undismissed anomalies with their evidence numbers."""
-    rows = session.exec(select(Anomaly).where(Anomaly.month == month, col(Anomaly.dismissed).is_(False))
+def month_anomalies(session: Session, months: list[str]) -> list[dict[str, Any]]:
+    """Undismissed anomalies of these months with their evidence numbers."""
+    rows = session.exec(select(Anomaly).where(col(Anomaly.month).in_(months), col(Anomaly.dismissed).is_(False))
                         .order_by(col(Anomaly.score).desc())).all()
     return [{"id": a.id, "type": a.type, "severity": a.severity.value, **json.loads(a.details_json)} for a in rows]
 
 
-def build_facts(session: Session, month: str, s: Settings | None = None) -> dict[str, Any]:
-    """Build the facts JSON for `month`. Raises ValueError if the month has no transactions."""
-    s = s or get_settings()
-    df = load_frame(session)
-    cur = df[df["month"] == month]
-    if cur.empty:
-        raise ValueError(f"no transactions in {month}")
-    prev_month = previous_month(month)
-    prev = df[df["month"] == prev_month]
-
+def totals(cur: pd.DataFrame) -> dict[str, Any]:
+    """Income, other money in, spending, net and savings rate of some transactions."""
     income = float(cur.loc[(cur["amount"] > 0) & (cur["category"] == "Income"), "amount"].sum())
     other_in = float(cur.loc[(cur["amount"] > 0) & (cur["category"] != "Income"), "amount"].sum())
     spend = float(_spending(cur)["spend"].sum())
-    prev_spend = float(_spending(prev)["spend"].sum())
-    currency = session.exec(select(Transaction.currency).limit(1)).first() or s.default_currency
     return {
-        "month": month,
-        "currency": currency,
         "transactions": int(len(cur)),
         "needs_review": int(cur["needs_review"].sum()),
         "income": _money(income),
@@ -98,11 +103,53 @@ def build_facts(session: Session, month: str, s: Settings | None = None) -> dict
         "spending": _money(spend),
         "net": _money(income + other_in - spend),
         "savings_rate_pct": _pct(income + other_in - spend, income + other_in),
+    }
+
+
+def _change_vs_previous(df: pd.DataFrame, month: str) -> dict[str, Any]:
+    prev_month = previous_month(month)
+    spend = float(_spending(df[df["month"] == month])["spend"].sum())
+    prev_spend = float(_spending(df[df["month"] == prev_month])["spend"].sum())
+    return {
         "previous_month": prev_month,
+        "previous_month_name": month_name(prev_month),
         "previous_month_spending": _money(prev_spend),
         "spending_change_pct": _pct(spend - prev_spend, prev_spend) if prev_spend else None,
-        "by_category": by_category(cur, prev, spend),
+    }
+
+
+def build_facts(session: Session, months: str | list[str], s: Settings | None = None) -> dict[str, Any]:
+    """Build the facts JSON for one month ('2026-11') or several (['2026-10', '2026-11']).
+
+    One month also compares with the month before; several add a per-month breakdown.
+    Raises ValueError if the months have no transactions.
+    """
+    s = s or get_settings()
+    months = sorted({months} if isinstance(months, str) else set(months))
+    df = load_frame(session)
+    cur = df[df["month"].isin(months)]
+    if cur.empty:
+        raise ValueError(f"no transactions in {', '.join(months)}")
+    currency = session.exec(select(Transaction.currency).limit(1)).first() or s.default_currency
+    t = totals(cur)
+    facts: dict[str, Any] = {"period": period_name(months), "months": months, "currency": currency, **t}
+    if len(months) == 1:
+        facts = {"month": months[0], **facts, **_change_vs_previous(df, months[0])}
+        prev = df[df["month"] == facts["previous_month"]]
+        cats = by_category(cur, prev, t["spending"])
+    else:
+        facts["by_month"] = [
+            {"month": m, "month_name": month_name(m), **totals(df[df["month"] == m]),
+             **{k: v for k, v in _change_vs_previous(df, m).items() if k == "spending_change_pct"}}
+            for m in months
+        ]
+        # no single "previous month" for a multi-month period: totals and shares only
+        cats = [{k: v for k, v in c.items() if k in ("category", "total", "share_pct")}
+                for c in by_category(cur, cur.iloc[0:0], t["spending"])]
+    return {
+        **facts,
+        "by_category": cats,
         "top_merchants": top_merchants(cur),
-        "recurring": recurring(df, month, s),
-        "anomalies": month_anomalies(session, month),
+        "recurring": recurring(df, months[-1], s),  # as of the latest month in the period
+        "anomalies": month_anomalies(session, months),
     }
