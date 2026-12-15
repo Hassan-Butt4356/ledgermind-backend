@@ -128,7 +128,9 @@ hard-codes a model name, URL or threshold.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `LLM_PROVIDER` | `ollama` | `ollama` or `openai_compatible` (Render demo mode) |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | docker-compose overrides this to http://ollama:11434 |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama for local runs; docker-compose sets it to the host's Ollama (`host.docker.internal`) |
+| `DEBUG` | `false` | `true`: in Docker the app uses the host's Ollama and its models, and `ollama-init` pulls nothing; `false`: the bundled ollama container |
+| `OLLAMA_DOCKER_URL` | empty | set by docker-compose to `http://ollama:11434`; used when `DEBUG=false` |
 | `LLM_MODEL` | `qwen3:4b-instruct-2507-q8_0` | categorization model; use ...-q4_K_M on the Oracle server |
 | `LLM_MODEL_INSIGHTS` | *(empty)* | optional insights model; empty = use LLM_MODEL |
 | `LLM_TEMPERATURE` | `0.1` | low = stable JSON and phrasing |

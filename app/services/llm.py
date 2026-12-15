@@ -47,7 +47,7 @@ def find_missing(required: list[str], available: set[str]) -> list[str]:
 def provider_base_url(settings: Settings) -> str | None:
     """Base URL of the configured provider."""
     if settings.llm_provider == "ollama":
-        return settings.ollama_base_url
+        return settings.ollama_url
     return settings.openai_compat_base_url
 
 
@@ -114,7 +114,7 @@ def get_llm(model: str) -> LLM:
     if s.llm_provider == "ollama":
         return Ollama(
             model=model,
-            base_url=s.ollama_base_url,
+            base_url=s.ollama_url,
             temperature=s.llm_temperature,
             context_window=s.llm_num_ctx,
             request_timeout=float(s.llm_timeout_s),
@@ -141,7 +141,7 @@ def get_embed_model() -> BaseEmbedding:
     if s.llm_provider == "ollama":
         return OllamaEmbedding(
             model_name=s.embed_model,
-            base_url=s.ollama_base_url,
+            base_url=s.ollama_url,
             client_kwargs={"timeout": float(s.llm_timeout_s)},
         )
     return OpenAILikeEmbedding(

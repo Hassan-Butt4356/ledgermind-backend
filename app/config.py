@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     # --- LLM ---
     llm_provider: Literal["ollama", "openai_compatible"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
+    debug: bool = False  # true: inside Docker, use the host's Ollama and its models, not the ollama container
+    ollama_docker_url: str | None = None  # set by docker-compose: the ollama container's URL
     llm_model: str = "qwen3:4b-instruct-2507-q8_0"
     llm_model_insights: str | None = None
     llm_temperature: float = 0.1
@@ -60,6 +62,13 @@ class Settings(BaseSettings):
     default_currency: str = "PKR"
     health_timeout_s: float = 5.0
     max_upload_mb: float = 10.0
+
+    @property
+    def ollama_url(self) -> str:
+        """The Ollama the app talks to: the compose container unless DEBUG (or not in Docker)."""
+        if self.ollama_docker_url and not self.debug:
+            return self.ollama_docker_url
+        return self.ollama_base_url
 
     @property
     def insights_model(self) -> str:

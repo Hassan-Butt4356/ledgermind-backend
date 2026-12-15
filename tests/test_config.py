@@ -61,3 +61,13 @@ def test_env_example_parses_and_covers_every_setting(
         if "=" in line and not line.lstrip().startswith("#")
     }
     assert keys == set(Settings.model_fields)
+
+
+def test_debug_switches_between_container_and_host_ollama() -> None:
+    from app.config import Settings
+
+    assert Settings(_env_file=None).ollama_url == "http://localhost:11434"  # local run
+    docker = {"_env_file": None, "ollama_base_url": "http://host.docker.internal:11434",
+              "ollama_docker_url": "http://ollama:11434"}
+    assert Settings(**docker, debug=False).ollama_url == "http://ollama:11434"
+    assert Settings(**docker, debug=True).ollama_url == "http://host.docker.internal:11434"

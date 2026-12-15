@@ -28,6 +28,7 @@ services:
       - /bin/sh
       - -c
       - >
+        case "$$DEBUG" in [Tt]rue|1|yes) echo "DEBUG: app uses the host's Ollama, nothing to pull"; exit 0;; esac;
         ollama pull "$$LLM_MODEL" &&
         ollama pull "$$EMBED_MODEL" &&
         if [ -n "$$LLM_MODEL_INSIGHTS" ]; then ollama pull "$$LLM_MODEL_INSIGHTS"; fi
@@ -40,9 +41,12 @@ services:
     build: .
     env_file: *env-files
     environment:
-      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_BASE_URL: http://host.docker.internal:11434  # the host's Ollama, used when DEBUG=true
+      OLLAMA_DOCKER_URL: http://ollama:11434  # the ollama container, used when DEBUG=false
       DATABASE_URL: sqlite:////app/var/ledgermind.db
       CHROMA_DIR: /app/var/chroma
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # Linux; Docker Desktop provides it already
     ports:
       - "8000:8000"
     volumes:

@@ -59,7 +59,7 @@ async def test_openai_compatible_uses_models_endpoint() -> None:
 def _fake_provider(missing: list[str], reachable: bool = True):  # noqa: ANN202
     async def fake(settings: Settings, client: httpx.AsyncClient | None = None) -> ProviderHealth:
         return ProviderHealth(
-            provider="ollama", base_url=settings.ollama_base_url, reachable=reachable,
+            provider="ollama", base_url=settings.ollama_url, reachable=reachable,
             required_models=llm.required_models(settings), missing_models=missing,
             error=None if reachable else "ConnectError: refused",
         )

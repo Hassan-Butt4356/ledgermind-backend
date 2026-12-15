@@ -30,6 +30,10 @@ docker compose logs -f ollama-init         # first run only: watch the models do
 
 Open http://localhost:8000. `/health` returns 503 until the model download finishes, then 200.
 
+With `DEBUG=true` in `.env`, the app container uses the Ollama already running on your machine (and the models
+you pulled there), so nothing is downloaded. Use `DEBUG=false` on a server, where the bundled ollama container
+pulls the models on first start.
+
 ```bash
 docker compose down                        # stop (keeps models and data)
 docker compose down -v                     # stop and delete the volumes (models, database, vectors)
