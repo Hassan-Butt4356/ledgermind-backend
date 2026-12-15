@@ -163,7 +163,17 @@ hard-codes a model name, URL or threshold.
 | `HEALTH_TIMEOUT_S` | `5` | timeout for the /health model-list call |
 | `MAX_UPLOAD_MB` | `10` | largest CSV accepted by /imports and the upload page (413 above it) |
 | `AUTH_TOKEN_DAYS` | `30` | days a login token stays valid |
-| `AUTH_MIN_PASSWORD` | `8` | shortest password accepted at registration |
+| `AUTH_MIN_PASSWORD` | `8` | shortest password accepted at registration, password change and reset |
+| `PASSWORD_RESET_MINUTES` | `30` | how long a reset link works |
+| `PASSWORD_RESET_URL` | *(empty)* | frontend reset page; `{token}` is replaced. Empty: the email carries the bare token |
+| `LOGIN_MAX_ATTEMPTS` | `5` | failed logins (or reset requests) per email in the window before 429 |
+| `LOGIN_MAX_ATTEMPTS_PER_IP` | `20` | the same, per client IP |
+| `LOGIN_WINDOW_MINUTES` | `15` | sliding window for both limits |
+| `SMTP_HOST` | *(empty)* | mail server for reset emails; empty = write the link to the server log (dev only) |
+| `SMTP_PORT` | `587` | |
+| `SMTP_USER` / `SMTP_PASSWORD` | *(empty)* | secret; never commit a real value |
+| `SMTP_FROM` | `LedgerMind <no-reply@localhost>` | sender address |
+| `SMTP_STARTTLS` | `true` | upgrade the SMTP connection with STARTTLS |
 
 The Chroma collection name is derived from `EMBED_MODEL` (`labelled_qwen3-embedding_0_6b`), so vectors from
 different embedding models never mix. Chroma telemetry is disabled.
@@ -180,6 +190,17 @@ are stored in Chroma under their user id and only steer that user's categorizati
   HTML pages use the same token in an HttpOnly cookie (`lm_token`).
 - Every endpoint except `/auth/*` and `/health` returns 401 without a valid token; ids belonging to another
   account return 404.
+- Login: after `LOGIN_MAX_ATTEMPTS` failures for one email (or `LOGIN_MAX_ATTEMPTS_PER_IP` from one address)
+  within `LOGIN_WINDOW_MINUTES`, login returns 429 with `Retry-After`, even with the right password. A successful
+  login clears the email's count. A wrong current password on `/auth/password` counts as a failed login, and reset
+  requests have the same limits. The counters live in memory: one app process only.
+- Changing the password logs out every other session. A reset link works once, for `PASSWORD_RESET_MINUTES`, and
+  logs out every session. The reset request answers the same whether or not the email has an account.
+- Reset emails go out over SMTP (`SMTP_*`). Set `PASSWORD_RESET_URL` to the frontend page that reads the token,
+  e.g. `https://app.example.com/reset?token={token}`. Without `SMTP_HOST` the link is written to the server log,
+  which is fine on your own machine and wrong on a server.
+- Behind a reverse proxy, start uvicorn with `--proxy-headers --forwarded-allow-ips <proxy ip>` so the per-IP limit
+  sees real client addresses.
 - A database created before accounts existed is refused at startup (rows have no owner). Move it aside, restart,
   register and import the CSVs again.
 
@@ -199,6 +220,9 @@ Interactive docs at http://localhost:8000/docs (use **Authorize** with the acces
 | POST | `/auth/login` | Same body -> token; 401 on a wrong email or password |
 | POST | `/auth/logout` | Revoke the current token (204) |
 | GET | `/auth/me` | The logged-in account |
+| POST | `/auth/password` | `{"current_password","new_password"}` -> 204; 400 on a wrong current password |
+| POST | `/auth/password-reset/request` | `{"email"}` -> 202 always; emails a one-time link |
+| POST | `/auth/password-reset/confirm` | `{"token","new_password"}` -> 204; 422 for a bad, used or expired token |
 | POST | `/imports/preview` | Columns, guessed mapping and first rows of a CSV |
 | POST | `/imports` | Upload CSV (+ optional `mapping` JSON); background job, returns `job_id` |
 | GET | `/imports/{job_id}` | Progress and status for polling |

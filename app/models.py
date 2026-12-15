@@ -55,6 +55,18 @@ class User(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class PasswordReset(SQLModel, table=True):
+    """A one-time password reset link. Only the SHA-256 of the token is stored."""
+
+    __tablename__ = "password_resets"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
+    token_hash: str = Field(unique=True, index=True)
+    expires_at: datetime
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class AuthToken(SQLModel, table=True):
     """A login session. Only the SHA-256 of the bearer token is stored."""
 

@@ -13,6 +13,26 @@ class Credentials(BaseModel):
     password: str = Field(max_length=256)
 
 
+class PasswordChange(BaseModel):
+    """Change the password of the logged-in account."""
+
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+
+
+class ResetRequest(BaseModel):
+    """Ask for a password reset link by email."""
+
+    email: str = Field(max_length=254)
+
+
+class ResetConfirm(BaseModel):
+    """Set a new password with the token from the reset link."""
+
+    token: str = Field(max_length=128)
+    new_password: str = Field(max_length=256)
+
+
 class UserOut(BaseModel):
     """An account, without secrets."""
 

@@ -18,6 +18,8 @@ Open http://localhost:8000, then:
 
 0. **Register**: the login page asks for an email and a password (8+ characters). Each account sees only its own
    data. If startup fails with "created before user accounts existed", move `data/ledgermind.db` aside and restart.
+   Forgot the password? `POST /auth/password-reset/request`; without `SMTP_HOST` the reset token appears in the
+   server's terminal, then `POST /auth/password-reset/confirm` with it.
 1. **Upload**: choose `data/sample_statement.csv` and click **Import and categorize**. For a longer, 7-month
    history, import `data/sample_history.csv` (May-Aug 2026) as well.
 2. **Dashboard**: click **Run detectors**, then **Generate report**.

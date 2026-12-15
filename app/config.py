@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     max_upload_mb: float = 10.0
     auth_token_days: int = 30  # how long a login stays valid
     auth_min_password: int = 8
+    password_reset_minutes: int = 30  # how long a reset link works
+    password_reset_url: str | None = None  # frontend page, e.g. https://app.example.com/reset?token={token}
+    login_max_attempts: int = 5  # failed logins per email within the window, then 429
+    login_max_attempts_per_ip: int = 20  # failed logins per client IP within the window
+    login_window_minutes: int = 15
+    smtp_host: str | None = None  # unset: reset links are written to the server log (local dev only)
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str = "LedgerMind <no-reply@localhost>"
+    smtp_starttls: bool = True
 
     @property
     def ollama_url(self) -> str:

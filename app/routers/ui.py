@@ -14,12 +14,13 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.models import Anomaly, ImportJob, Transaction, User
 from app.routers.anomalies import sort_key, to_out
-from app.routers.auth import COOKIE, get_owned
+from app.routers.auth import COOKIE, attempt_counted, attempts_wait, get_owned
 from app.routers.insights import DEFAULT_MONTHS, _generate, resolve_period
 from app.routers.stats import summary
 from app.routers.transactions import filtered, month_bounds
 from app.schemas import ColumnMapping
 from app.services import anomalies, auth, categorizer, ingest, insights
+from app.services.ratelimit import limiter
 from app.services.facts import month_name, period_name
 from app.taxonomy import CATEGORIES
 
@@ -298,10 +299,15 @@ def ui_login_page(request: Request, session: Session = Depends(get_session)) -> 
 @router.post("/ui/login", response_class=HTMLResponse)
 def ui_login(request: Request, email: str = Form(...), password: str = Form(...),
              session: Session = Depends(get_session)) -> Response:
-    """Log in and set the session cookie."""
+    """Log in and set the session cookie (same attempt limits as POST /auth/login)."""
+    if wait := attempts_wait(request, "login", email):
+        return render(request, "login.html", session, email=email,
+                      error=f"Too many attempts. Try again in {-(-wait // 60)} minute(s).")
     user = auth.authenticate(session, email, password)
     if user is None:
+        attempt_counted(request, "login", email)
         return render(request, "login.html", session, error="Wrong email or password.", email=email)
+    limiter.clear(f"login:{email.strip().lower()}")
     return _with_cookie(request, session, user)
 
 

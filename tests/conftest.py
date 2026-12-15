@@ -7,6 +7,7 @@ import pytest
 
 from app.config import get_settings
 from app.db import get_engine
+from app.services.ratelimit import limiter
 
 
 @pytest.fixture(autouse=True)
@@ -17,6 +18,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pa
     monkeypatch.setenv("CHROMA_DIR", str(tmp_path / "chroma"))
     get_settings.cache_clear()
     get_engine.cache_clear()
+    limiter.clear()  # attempt counters are process-wide
     yield tmp_path
     get_engine().dispose()
     get_settings.cache_clear()

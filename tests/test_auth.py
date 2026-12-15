@@ -123,3 +123,99 @@ def test_corrections_stay_with_their_user(monkeypatch: pytest.MonkeyPatch) -> No
     [theirs] = vectorstore.query_many(["FOODPANDA"], 5, user_id=2)
     assert [(n.category, n.source) for n in mine] == [("Shopping", "user")]  # correction hides the seed
     assert [(n.category, n.source) for n in theirs] == [("Dining", "seed")]
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_change_password_keeps_this_session_only(client: TestClient) -> None:
+    t1 = _register(client, "chg@example.com")["access_token"]
+    t2 = client.post("/auth/login", json={"email": "chg@example.com", "password": PW}).json()["access_token"]
+    wrong = client.post("/auth/password", headers=_bearer(t1),
+                        json={"current_password": "not it at all", "new_password": "brand new pass"})
+    assert wrong.status_code == 400
+    short = client.post("/auth/password", headers=_bearer(t1), json={"current_password": PW, "new_password": "x"})
+    assert short.status_code == 422
+    ok = client.post("/auth/password", headers=_bearer(t1),
+                     json={"current_password": PW, "new_password": "brand new pass"})
+    assert ok.status_code == 204
+    assert client.get("/auth/me", headers=_bearer(t1)).status_code == 200  # this session stays
+    assert client.get("/auth/me", headers=_bearer(t2)).status_code == 401  # others are logged out
+    assert client.post("/auth/login", json={"email": "chg@example.com", "password": PW}).status_code == 401
+    assert client.post("/auth/login", json={"email": "chg@example.com", "password": "brand new pass"}).status_code == 200
+
+
+def test_password_reset_flow(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(auth, "send_reset_email", lambda email, token: sent.append((email, token)))
+    old = _register(client, "rst@example.com")["access_token"]
+
+    unknown = client.post("/auth/password-reset/request", json={"email": "ghost@example.com"})
+    known = client.post("/auth/password-reset/request", json={"email": "RST@example.com"})
+    assert unknown.status_code == known.status_code == 202 and unknown.json() == known.json()  # no account probing
+    [(email, token)] = sent
+    assert email == "rst@example.com"
+
+    bad = client.post("/auth/password-reset/confirm", json={"token": "made-up", "new_password": "fresh password"})
+    assert bad.status_code == 422
+    assert client.post("/auth/password-reset/confirm",
+                       json={"token": token, "new_password": "fresh password"}).status_code == 204
+    assert client.get("/auth/me", headers=_bearer(old)).status_code == 401  # every session logged out
+    assert client.post("/auth/login", json={"email": email, "password": "fresh password"}).status_code == 200
+    again = client.post("/auth/password-reset/confirm", json={"token": token, "new_password": "another one!"})
+    assert again.status_code == 422  # one use only
+
+
+def test_expired_reset_token_is_refused(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.models import PasswordReset
+
+    sent: list[str] = []
+    monkeypatch.setattr(auth, "send_reset_email", lambda email, token: sent.append(token))
+    _register(client, "late@example.com")
+    client.post("/auth/password-reset/request", json={"email": "late@example.com"})
+    with Session(get_engine()) as s:
+        row = s.exec(select(PasswordReset)).one()
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        s.add(row)
+        s.commit()
+    r = client.post("/auth/password-reset/confirm", json={"token": sent[0], "new_password": "fresh password"})
+    assert r.status_code == 422
+
+
+def test_login_is_rate_limited(client: TestClient) -> None:
+    _register(client, "rl@example.com")
+    for _ in range(5):  # LOGIN_MAX_ATTEMPTS
+        assert client.post("/auth/login", json={"email": "rl@example.com", "password": "nope nope"}).status_code == 401
+    blocked = client.post("/auth/login", json={"email": "rl@example.com", "password": PW})
+    assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 0  # even the right password waits
+    page = client.post("/ui/login", data={"email": "rl@example.com", "password": PW}, follow_redirects=False)
+    assert page.status_code == 200 and "Too many attempts" in page.text
+    # another account from the same IP is still allowed until the per-IP limit
+    _register(client, "ok@example.com")
+    assert client.post("/auth/login", json={"email": "ok@example.com", "password": PW}).status_code == 200
+
+
+def test_success_clears_the_email_counter(client: TestClient) -> None:
+    _register(client, "oops@example.com")
+    for _ in range(4):
+        client.post("/auth/login", json={"email": "oops@example.com", "password": "typo typo"})
+    assert client.post("/auth/login", json={"email": "oops@example.com", "password": PW}).status_code == 200
+    for _ in range(4):
+        assert client.post("/auth/login", json={"email": "oops@example.com", "password": "typo"}).status_code == 401
+
+
+def test_reset_requests_are_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(auth, "send_reset_email", lambda email, token: None)
+    codes = [client.post("/auth/password-reset/request", json={"email": "spam@example.com"}).status_code
+             for _ in range(6)]
+    assert codes == [202] * 5 + [429]
+
+
+def test_reset_email_is_logged_without_smtp(caplog: pytest.LogCaptureFixture) -> None:
+    from app.config import Settings
+
+    s = Settings(password_reset_url="https://app.example.com/reset?token={token}")
+    with caplog.at_level("WARNING", logger="ledgermind.auth"):
+        auth.send_reset_email("x@example.com", "tok123", s)
+    assert "https://app.example.com/reset?token=tok123" in caplog.text
