@@ -17,7 +17,7 @@ router = APIRouter(prefix="/insights", tags=["insights"])
 
 def to_out(ins: Insight) -> InsightOut:
     """Stored insight -> API model."""
-    return InsightOut(month=ins.month, status=ins.status.value, narrative=ins.narrative, validated=ins.validated,
+    return InsightOut(month=ins.month, status=ins.status.value, narrative=ins.narrative, validated=ins.validated, rejected_for=ins.rejected_for,
                       model=ins.model, facts=json.loads(ins.facts_json), error=ins.error, created_at=ins.created_at)
 
 

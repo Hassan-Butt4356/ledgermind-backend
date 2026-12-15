@@ -142,6 +142,7 @@ class Insight(SQLModel, table=True):
     facts_json: str
     narrative: str
     validated: bool = False  # True only when an LLM narrative passed the number validator
+    rejected_for: str | None = None  # why the model's last draft failed, when the template is shown
     model: str | None = None  # None when the template fallback wrote it
     status: JobStatus = JobStatus.queued
     error: str | None = None

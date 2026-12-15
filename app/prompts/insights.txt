@@ -11,7 +11,7 @@ Exactly 2 sentences. The first sentence names the period, "{period}". Never writ
 If the facts contain "by_month", add this section next:
 
 ## Month by month
-One bullet per item in "by_month", starting with its "month_name": income, spending and net for that month.
+One bullet per item in "by_month", starting with its "month_name": income, spending and net for that month. Its "spending_change_pct" compares it with "change_compared_with", which may be a month outside this report.
 
 ## Observations
 3 to 5 bullet points ("- ") about spending, categories, changes between months, top merchants and recurring charges.
@@ -26,6 +26,7 @@ Rules:
 - Use ONLY numbers that appear in the facts. Never add, subtract, multiply, average or estimate a new number.
 - You may drop decimals from a number in the facts (22795.0 can be written 22,795).
 - Do not invent merchants, dates, categories or events.
+- The largest category is "largest_category" and the top merchant is "top_merchant" (Rent counts as a category). Never call anything else the largest or the top.
 - Write money like "{currency} 12,345". Write percentages like "36.3%".
 - Use bullets, not numbered lists. No other headings, no preamble.
 - Write numbers as digits, never as words, and keep each number next to the item it belongs to in the facts.

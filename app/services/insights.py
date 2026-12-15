@@ -35,6 +35,7 @@ _MONTHS = {m: i + 1 for i, m in enumerate(
      "november", "december"])}
 _MONTH_ALT = "|".join(sorted({*_MONTHS, *(m[:3] for m in _MONTHS), "sept"}, key=len, reverse=True))
 _ORD = r"(?:st|nd|rd|th)?"
+_NAMED_MONTH = re.compile(rf"({_MONTH_ALT})\.?\s+(\d{{4}})", re.I)
 # date expressions in prose; each is checked against the facts' dates and then removed
 _TEXT_DATES = [
     ("iso", re.compile(r"(?<![\d-])(\d{4})-(\d{2})(?:-(\d{2}))?(?![\d-])")),
@@ -88,9 +89,12 @@ def fact_numbers(obj: Any) -> set[float]:
 
 
 def fact_dates(obj: Any) -> set[tuple[int, int, int | None]]:
-    """(year, month, day or None) for every ISO date or month string in the facts."""
+    """(year, month, day or None) for every ISO date, ISO month or "July 2026" string in the facts."""
     out: set[tuple[int, int, int | None]] = set()
     if isinstance(obj, str):
+        named = _NAMED_MONTH.fullmatch(obj.strip())  # "July 2026" (month names in the facts)
+        if named:
+            out.add((int(named.group(2)), _MONTHS_BY_PREFIX(named.group(1)), None))
         m = _ISO_DATE.match(obj)
         if m:
             y, mo, d = int(m.group(1)), int(m.group(2)), m.group(3)
@@ -238,7 +242,7 @@ def misattributed_numbers(text: str, facts: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(bad))
 
 
-_SUPERLATIVE = re.compile(r"\b(largest|biggest|highest|top|most)\b", re.I)
+_SUPERLATIVE = re.compile(r"\bthe\s+(?:single\s+)?(largest|biggest|highest|top|most)\b", re.I)  # not "a top merchant"
 _NOT_FIRST = re.compile(r"\b(second|third|fourth|fifth|next|runner|another)\b", re.I)
 
 
@@ -428,10 +432,11 @@ def generate_insight(session: Session, period: str, s: Settings | None = None) -
     narrative, bad = generate_checked(llm.load_prompt("insights"), variables, facts, model)
     ins = _get_or_create(session, month)
     if narrative:
-        ins.narrative, ins.validated, ins.model = narrative, True, model
+        ins.narrative, ins.validated, ins.model, ins.rejected_for = narrative, True, model, None
     else:
         logger.warning("insights for %s failed validation twice (bad numbers: %s); using template", month, bad)
         ins.narrative, ins.validated, ins.model = template_report(facts), False, None
+        ins.rejected_for = "; ".join(bad)
     ins.facts_json = json.dumps(facts)
     ins.status, ins.error, ins.created_at = JobStatus.done, None, datetime.now(timezone.utc)
     session.add(ins)

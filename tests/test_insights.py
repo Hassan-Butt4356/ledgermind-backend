@@ -170,6 +170,7 @@ def test_insight_falls_back_to_template_when_llm_invents(monkeypatch: pytest.Mon
     with Session(get_engine()) as s:
         ins = insights.generate_insight(s, "2026-11")
         assert ins.validated is False and ins.model is None
+        assert ins.rejected_for == "123,456,789"
         assert ins.narrative.startswith("## Summary")
         anomalies = s.exec(select(Anomaly)).all()
         assert all(a.model is None and a.explanation for a in anomalies)  # template explanations
@@ -238,7 +239,13 @@ def test_multi_month_facts_combine_and_break_down() -> None:
     assert [(m["month_name"], m["spending"]) for m in both["by_month"]] == [
         ("October 2026", oct_["spending"]), ("November 2026", nov["spending"])]
     assert both["by_month"][1]["spending_change_pct"] == nov["spending_change_pct"]
+    assert [m["change_compared_with"] for m in both["by_month"]] == ["September 2026", "October 2026"]
+    assert insights.invalid_numbers("October 2026 spending changed vs September 2026.", both) == []
+    assert insights.invalid_numbers("Compared with July 2026.", both) == ["July 2026"]  # not in the facts
+    assert insights.fact_dates({"merchant": "JAZZ 2026"}) == set()  # not a month name
     assert "previous_month" not in both and "change_pct" not in both["by_category"][0]
+    assert both["largest_category"] == both["by_category"][0]["category"]
+    assert both["top_merchant"] == both["top_merchants"][0]["merchant"]
     report = insights.template_report(both)
     assert "October and November 2026" in report and "- October 2026: income" in report
     assert insights.invalid_numbers(report, both) == []
@@ -266,7 +273,8 @@ def test_insights_api_for_selected_months(client: TestClient, monkeypatch: pytes
      ("Groceries were the second largest category.", []),
      ("The top merchant was METRO CASH & CARRY.", ["the top merchant is STANDING ORDER RENT FLAT"]),
      ("The top merchant was STANDING ORDER RENT FLAT.", []),
-     ("Groceries rose the most this year.", [])],  # no "category" claim
+     ("Groceries rose the most this year.", []),  # no "category" claim
+     ("Groceries are 19.8%, with IMTIAZ SUPER MARKET being a top merchant.", [])],  # "a top", not "the top"
 )
 def test_ranking_claims_are_checked(text: str, bad: list[str]) -> None:
     facts = {"by_category": [{"category": "Rent", "total": 170000.0}, {"category": "Groceries", "total": 151205.0}],

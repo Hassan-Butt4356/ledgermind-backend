@@ -143,16 +143,22 @@ def build_facts(session: Session, months: str | list[str], s: Settings | None = 
     else:
         facts["by_month"] = [
             {"month": m, "month_name": month_name(m), **totals(df[df["month"] == m]),
-             **{k: v for k, v in _change_vs_previous(df, m).items() if k == "spending_change_pct"}}
+             # vs the calendar month before, which may not be in the selection: say which one
+             "spending_change_pct": (c := _change_vs_previous(df, m))["spending_change_pct"],
+             "change_compared_with": c["previous_month_name"]}
             for m in months
         ]
         # no single "previous month" for a multi-month period: totals and shares only
         cats = [{k: v for k, v in c.items() if k in ("category", "total", "share_pct")}
                 for c in by_category(cur, cur.iloc[0:0], t["spending"])]
+    merchants = top_merchants(cur)
     return {
         **facts,
+        # rankings are computed here too, so the model never has to work out "largest" itself
+        "largest_category": cats[0]["category"] if cats else None,
+        "top_merchant": merchants[0]["merchant"] if merchants else None,
         "by_category": cats,
-        "top_merchants": top_merchants(cur),
+        "top_merchants": merchants,
         "recurring": recurring(df, months[-1], s),  # as of the latest month in the period
         "anomalies": month_anomalies(session, months),
     }

@@ -199,6 +199,7 @@ class InsightOut(BaseModel):
     status: str
     narrative: str
     validated: bool
+    rejected_for: str | None = None  # why the model's drafts failed, when the template is shown
     model: str | None
     facts: dict[str, Any]
     error: str | None
