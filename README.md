@@ -217,9 +217,14 @@ Results on the development laptop (CPU inference, embeddings `qwen3-embedding:0.
 
 | Model | Accuracy | Known merchants | Novel merchants | Rule / RAG / LLM | Needs review | s / 100 rows |
 | --- | --- | --- | --- | --- | --- | --- |
-| `qwen3:4b-instruct-2507-q8_0` | 86.0% | 100% | 76.7% | 6% / 28% / 66% | 2% | 304 |
-| `qwen3:4b-instruct-2507-q4_K_M` | *run it: not pulled on the dev laptop* | | | | | |
+| `qwen3:4b-instruct-2507-q8_0` | 88.0% | 100% | 80.0% | 6% / 28% / 66% | 2% | 625 |
+| `qwen3:4b-instruct-2507-q4_K_M` | 88.0% | 100% | 80.0% | 6% / 28% / 66% | 4% | 451 |
 | `qwen3:30b-a3b` | 90.0% | 100% | 83.3% | 6% / 28% / 66% | 12% | 301 |
+
+The two 4B rows were run back to back on 2026-12-15, so their speeds compare directly: q4_K_M is about 28%
+faster here with the same accuracy, which is why it is the server model. Absolute speed depends on what else
+the laptop is doing; an earlier q8_0 run on a quieter machine took 304 s per 100 rows (86.0%), close to the
+30b-a3b run from the same day. With 50 rows, one row is 2 points, so 86-90% is within run-to-run noise.
 
 Reading the numbers:
 
