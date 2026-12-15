@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     llm_model_insights: str | None = None
     llm_temperature: float = 0.1
     llm_num_ctx: int = 8192
-    llm_timeout_s: int = 180
+    llm_timeout_s: int = 600  # long multi-month reports take minutes on CPU
     llm_batch_size: int = 15
     llm_thinking: bool = False  # Ollama `think` flag; keep off for qwen3 hybrid models
     openai_compat_base_url: str | None = None

@@ -135,7 +135,7 @@ hard-codes a model name, URL or threshold.
 | `LLM_MODEL_INSIGHTS` | *(empty)* | optional insights model; empty = use LLM_MODEL |
 | `LLM_TEMPERATURE` | `0.1` | low = stable JSON and phrasing |
 | `LLM_NUM_CTX` | `8192` | context window passed to Ollama |
-| `LLM_TIMEOUT_S` | `180` | per-request timeout in seconds |
+| `LLM_TIMEOUT_S` | `600` | per-request timeout in seconds; a report covering many months can take several minutes on CPU |
 | `LLM_BATCH_SIZE` | `15` | rows per categorization prompt |
 | `LLM_THINKING` | `false` | Ollama think flag; off = no reasoning trace (faster on CPU) |
 | `OPENAI_COMPAT_BASE_URL` | *(empty)* | e.g. a hosted /v1 endpoint, only for openai_compatible |
