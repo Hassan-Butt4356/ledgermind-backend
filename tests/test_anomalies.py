@@ -191,3 +191,33 @@ def test_uncategorized_rows_do_not_break_detectors() -> None:
                           currency="PKR", hash="u1"))
         s.commit()
         assert anomalies.run_detectors(s, "2026-11") == []
+
+
+def test_outlier_check_skips_first_month_and_bills(frame) -> None:  # noqa: ANN001
+    from app.taxonomy import BILL_CATEGORIES
+    s = Settings()
+    assert anomalies.detect_amount_outliers(frame, "2026-09", s) == []  # first month of data
+    loose = s.model_copy(update={"anomaly_z_threshold": 0.5, "anomaly_min_history": 1})
+    flags = anomalies.detect_amount_outliers(frame, "2026-11", loose)
+    assert flags and not any(f.category in BILL_CATEGORIES for f in flags)
+
+
+def test_history_months_raise_no_false_alarms() -> None:
+    """With the 4-month history file loaded too, only one real outlier (a 3x ride) appears before November."""
+    init_db()
+    truth = {(r.date, r.amount, r.description): r.category
+             for r in gen.build_statement(Settings()) + gen.build_history(Settings())}
+    with Session(get_engine()) as s:
+        for path in (SAMPLE.with_name("sample_history.csv"), SAMPLE):
+            df = ingest.read_csv(path.read_bytes())
+            new, _ = ingest.store_rows(s, ingest.parse_rows(df, ingest.guess_mapping(list(df.columns))), None, "PKR")
+            for t in new:
+                t.category, t.source, t.confidence = truth[(t.date, t.amount, t.raw_description)], Source.rule, 1.0
+                s.add(t)
+            s.commit()
+        early = {m: keys(anomalies.detect(anomalies.load_frame(s), m, Settings()))
+                 for m in ("2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10")}
+        nov = keys(anomalies.detect(anomalies.load_frame(s), "2026-11", Settings()))
+    assert early == {"2026-05": set(), "2026-06": {("amount_outlier", "CAREEM RIDE")}, "2026-07": set(),
+                     "2026-08": set(), "2026-09": set(), "2026-10": set()}
+    assert nov == EXPECTED_NOV

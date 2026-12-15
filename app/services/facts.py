@@ -32,9 +32,12 @@ def month_name(month: str) -> str:
 
 
 def period_name(months: list[str]) -> str:
-    """['2026-10', '2026-11'] -> 'October and November 2026' (sorted input)."""
+    """['2026-10', '2026-11'] -> 'October and November 2026'; 3+ consecutive -> 'May to November 2026'."""
     if len(months) == 1:
         return month_name(months[0])
+    if len(months) >= 3 and all(previous_month(b) == a for a, b in zip(months, months[1:])):
+        first = month_name(months[0]) if months[0][:4] != months[-1][:4] else calendar.month_name[int(months[0][5:])]
+        return f"{first} to {month_name(months[-1])}"
     if len({m[:4] for m in months}) == 1:
         names = [calendar.month_name[int(m[5:])] for m in months]
         return f"{', '.join(names[:-1])} and {names[-1]} {months[0][:4]}"

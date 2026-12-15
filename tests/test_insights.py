@@ -216,7 +216,9 @@ def test_period_names() -> None:
     from app.services.facts import period_name
     assert period_name(["2026-11"]) == "November 2026"
     assert period_name(["2026-10", "2026-11"]) == "October and November 2026"
-    assert period_name(["2026-09", "2026-10", "2026-11"]) == "September, October and November 2026"
+    assert period_name(["2026-09", "2026-10", "2026-11"]) == "September to November 2026"
+    assert period_name(["2026-07", "2026-09", "2026-11"]) == "July, September and November 2026"
+    assert period_name(["2025-11", "2025-12", "2026-01"]) == "November 2025 to January 2026"
     assert period_name(["2025-12", "2026-01"]) == "December 2025 and January 2026"
 
 
@@ -255,3 +257,19 @@ def test_insights_api_for_selected_months(client: TestClient, monkeypatch: pytes
         assert picked["month"] == "2026-09,2026-11"
         assert client.get("/insights/2026-11,2026-09").json()["facts"]["period"] == "September and November 2026"
         assert client.post("/insights", params={"months": ["2026-13"]}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("text", "bad"),
+    [("Groceries were the largest category at PKR 151,205.", ["the top category is Rent"]),
+     ("Rent was the largest category, ahead of Groceries.", []),
+     ("Groceries were the second largest category.", []),
+     ("The top merchant was METRO CASH & CARRY.", ["the top merchant is STANDING ORDER RENT FLAT"]),
+     ("The top merchant was STANDING ORDER RENT FLAT.", []),
+     ("Groceries rose the most this year.", [])],  # no "category" claim
+)
+def test_ranking_claims_are_checked(text: str, bad: list[str]) -> None:
+    facts = {"by_category": [{"category": "Rent", "total": 170000.0}, {"category": "Groceries", "total": 151205.0}],
+             "top_merchants": [{"merchant": "STANDING ORDER RENT FLAT", "total": 170000.0},
+                               {"merchant": "METRO CASH & CARRY", "total": 44306.0}]}
+    assert insights.wrong_rankings(text, facts) == bad

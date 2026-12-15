@@ -85,10 +85,18 @@ def _row_details(r: pd.Series) -> dict[str, Any]:
 
 
 def detect_amount_outliers(df: pd.DataFrame, month: str, s: Settings) -> list[Flag]:
-    """Robust z-score > threshold vs the category's trailing window (needs min history, MAD > 0)."""
+    """Robust z-score > threshold vs the category's trailing window (needs min history, MAD > 0).
+
+    Skipped in the first month of data (its history is the same few weeks) and for bill categories,
+    whose merchants differ in size by design (a phone top-up vs an electricity bill); recurring bills
+    are watched by the price-hike detector instead.
+    """
     spend = spend_only(df)
+    if df.empty or month <= df["month"].min():
+        return []
     flags = []
-    for _, r in spend[spend["month"] == month].iterrows():
+    rows = spend[(spend["month"] == month) & ~spend["category"].isin(BILL_CATEGORIES)]
+    for _, r in rows.iterrows():
         hist = _trailing(spend, r["category"], r["date"], s.anomaly_lookback_days)
         if len(hist) < s.anomaly_min_history:
             continue

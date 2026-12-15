@@ -238,6 +238,27 @@ def misattributed_numbers(text: str, facts: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(bad))
 
 
+_SUPERLATIVE = re.compile(r"\b(largest|biggest|highest|top|most)\b", re.I)
+_NOT_FIRST = re.compile(r"\b(second|third|fourth|fifth|next|runner|another)\b", re.I)
+
+
+def wrong_rankings(text: str, facts: dict[str, Any]) -> list[str]:
+    """Sentences calling something the largest category or top merchant when the facts rank another first."""
+    tops = [("categor", (facts.get("by_category") or [{}])[0].get("category")),
+            ("merchant", (facts.get("top_merchants") or [{}])[0].get("merchant"))]
+    bad = []
+    for sentence in _SENTENCE.split(text):
+        if not _SUPERLATIVE.search(sentence) or _NOT_FIRST.search(sentence):
+            continue
+        for word, top in tops:
+            if not top or word not in sentence.lower():
+                continue
+            names = {top.lower(), *(a for a, ent in _aliases(facts).items() if ent == top.lower())}
+            if not any(re.search(rf"\b{re.escape(n)}\b", sentence, re.I) for n in names):
+                bad.append(f"the top {'category' if word == 'categor' else word} is {top}")
+    return list(dict.fromkeys(bad))
+
+
 def invalid_numbers(text: str, facts: dict[str, Any]) -> list[str]:
     """Numbers in `text` that are not in the facts (after rounding to the shown precision), dates that
     are not in the facts, numbers written as words, and real numbers attributed to the wrong entity."""
@@ -247,6 +268,7 @@ def invalid_numbers(text: str, facts: dict[str, Any]) -> list[str]:
     bad += [m.group().strip() for m in NUMBER_RE.finditer(body) if not _matches(m.group().strip(), allowed)]
     bad += [m.group() for m in _WORD_RE.finditer(body) if _WORD_NUMBERS[m.group().lower()] not in allowed]
     bad += misattributed_numbers(body, facts)
+    bad += wrong_rankings(body, facts)
     return list(dict.fromkeys(bad))
 
 
@@ -268,9 +290,9 @@ def generate_checked(prompt_template: str, variables: dict[str, Any], facts: dic
         bad = invalid_numbers(text, facts)
         if text and not bad:
             return text, []
-        note = (f"\nYour previous answer used numbers or dates that are NOT in the facts, or gave a number to the "
-                f"wrong category or merchant: {', '.join(bad) or 'none'}. Rewrite it using only numbers and dates "
-                "copied from the facts, each next to the item it belongs to.\n")
+        note = (f"\nYour previous answer used numbers or dates that are NOT in the facts, gave a number to the "
+                f"wrong category or merchant, or ranked something wrongly: {', '.join(bad) or 'none'}. Rewrite it "
+                "using only numbers and dates copied from the facts, each next to the item it belongs to.\n")
     return None, bad
 
 

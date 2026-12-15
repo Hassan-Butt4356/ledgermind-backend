@@ -112,7 +112,7 @@ docker compose logs -f ollama-init               # first run: model download (~5
 docker compose down                              # stop (add -v to delete models and data)
 
 # Tests, eval and maintenance
-uv run pytest                                                   # 118 tests, no Ollama needed
+uv run pytest                                                   # 128 tests, no Ollama needed
 uv run python -m scripts.eval_categorizer                       # accuracy eval with LLM_MODEL
 uv run python -m scripts.eval_categorizer --model qwen3:30b-a3b # compare another model
 uv run python -m scripts.seed_vectors --reset                   # re-embed seeds after changing EMBED_MODEL
@@ -241,7 +241,7 @@ All detectors are plain Python over spending rows (money out, category not Incom
 
 | Detector | Rule |
 | --- | --- |
-| `amount_outlier` | Robust z-score `(x - median) / (1.4826 * MAD)` > `ANOMALY_Z_THRESHOLD` vs the category's trailing `ANOMALY_LOOKBACK_DAYS`; needs `ANOMALY_MIN_HISTORY` rows; skipped when MAD is 0 |
+| `amount_outlier` | Robust z-score `(x - median) / (1.4826 * MAD)` > `ANOMALY_Z_THRESHOLD` vs the category's trailing `ANOMALY_LOOKBACK_DAYS`; needs `ANOMALY_MIN_HISTORY` rows; skipped when MAD is 0, in the first month of data, and for bill categories (Rent, Utilities, Subscriptions, Fees, Education), whose merchants differ in size by design and are watched by the price-hike rule |
 | `duplicate_charge` | Same merchant and amount within `DUPLICATE_WINDOW_HOURS` |
 | `subscription_price_hike` | Charged about once a month in >= `SUBSCRIPTION_MIN_MONTHS` months on a similar day (`SUBSCRIPTION_DAY_TOLERANCE`), earlier amounts stable, and the new amount > `PRICE_HIKE_PCT` above last month |
 | `new_merchant_large` | First-ever merchant above the category's `NEW_MERCHANT_PERCENTILE`; skipped in the first month of data |
@@ -253,7 +253,8 @@ on an allow-list for that detector.
 
 `data/sample_statement.csv` has five planted anomalies in November 2026 (listed in `data/PLANTED.md`).
 `tests/test_anomalies.py` asserts that all five are detected and nothing else fires, and that September and
-October are clean.
+October are clean. With the optional `data/sample_history.csv` loaded as well, May to October stay clean apart
+from one genuine outlier (a PKR 2,292 Careem ride in June, about 3x the usual fare).
 
 ## Insights and the number validator
 
@@ -268,7 +269,8 @@ October are clean.
    numbers in the facts, rounded to the precision written. Dates ("2026-11-05", "5 November", "November 2026") are
    checked as dates, so a date's day never makes an invented count valid. It also checks attribution: a percentage
    must belong to the category or merchant it is written next to, and an amount that belongs only to other items is
-   rejected. Any miss triggers one retry that names the offending numbers; a second miss stores a template report
+   rejected. Ranking claims are checked too: calling a category "the largest" or a merchant "the top" when the
+   facts rank another first is rejected. Any miss triggers one retry that names the offending numbers; a second miss stores a template report
    built from the facts (`validated=false`, `model=null`).
 4. Each anomaly gets a one-sentence explanation under the same rule, falling back to the detector's rule text.
 
@@ -333,7 +335,7 @@ tests/                     pytest suite (no Ollama needed: fake embeddings and L
 uv run pytest
 ```
 
-118 tests, no Ollama required: embeddings are a deterministic character-trigram hash stored in a real Chroma
+128 tests, no Ollama required: embeddings are a deterministic character-trigram hash stored in a real Chroma
 instance, and the LLM is scripted. They cover config, ingest and dedup, every cascade stage with its retries, the
 correction loop, the eval metrics, all five detectors against the planted anomalies, the facts arithmetic, the
 number validator, the template fallback, the API and the UI partials.

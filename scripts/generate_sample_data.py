@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from app.config import Settings, get_settings
-from app.taxonomy import CATEGORIES
+from app.taxonomy import BILL_CATEGORIES, CATEGORIES
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 RNG_SEED = 20261215
@@ -171,7 +171,7 @@ RESERVED: dict[tuple[tuple[int, int], str], float] = {(NOV, "Dining"): PLANTED_O
 # Electricity peaks in summer; May..Aug amounts for the history file.
 HISTORY_BILLS: dict[str, tuple[float, ...]] = {
     LESCO.clean: (-21450, -24380, -23910, -20670),
-    SNGPL.clean: (-1350, -1290, -1240, -1310),  # within PRICE_HIKE_PCT: no accidental hike
+    SNGPL.clean: (-1350, -1620, -1240, -1560),  # gas varies month to month, so it is never "stable"
 }
 
 # Fixed monthly rows: (merchant, day, amount per month). Income is positive.
@@ -488,7 +488,8 @@ def reference_flags(rows: list[Row], s: Settings, month: str) -> dict[tuple[str,
         hist = _trailing(spend, r, s.anomaly_lookback_days)
         if len(hist) >= s.anomaly_min_history:
             z = _robust_z(r.spend, hist)
-            if z is not None and z > s.anomaly_z_threshold:
+            z_applies = has_prior_month and r.category not in BILL_CATEGORIES  # same rules as the detector
+            if z_applies and z is not None and z > s.anomaly_z_threshold:
                 flags[("amount_outlier", key(r))] = f"robust z = {z:.1f} vs {len(hist)} past {r.category} rows"
             first_seen = not any(x.clean == r.clean and x.date < r.date for x in rows)
             p = float(np.percentile(hist, s.new_merchant_percentile))
