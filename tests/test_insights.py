@@ -84,7 +84,7 @@ def test_generate_checked_retries_once_naming_bad_numbers(monkeypatch: pytest.Mo
     prompts: list[str] = []
     replies = iter(["Spent PKR 999.", "Spent PKR 373,553."])
 
-    def fake(prompt: str, model: str) -> str:
+    def fake(prompt: str, model: str, purpose: str = "other") -> str:
         prompts.append(prompt)
         return next(replies)
 
@@ -96,7 +96,7 @@ def test_generate_checked_retries_once_naming_bad_numbers(monkeypatch: pytest.Mo
 
 def test_generate_checked_gives_up_after_one_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
-    monkeypatch.setattr(llm, "complete", lambda p, m: calls.append(p) or "Spent PKR 999.")
+    monkeypatch.setattr(llm, "complete", lambda p, m, **_: calls.append(p) or "Spent PKR 999.")
     assert insights.generate_checked("{retry_note}", {}, FACTS, "m") == (None, ["999"])
     assert len(calls) == 2
 
@@ -149,7 +149,7 @@ def test_insight_uses_insights_model_and_stores_it(monkeypatch: pytest.MonkeyPat
     get_settings.cache_clear()
     models: list[str] = []
 
-    def fake(prompt: str, model: str) -> str:
+    def fake(prompt: str, model: str, purpose: str = "other") -> str:
         models.append(model)
         if "ONE plain sentence" in prompt:
             return "This charge is unusual for you."
@@ -167,7 +167,7 @@ def test_insight_uses_insights_model_and_stores_it(monkeypatch: pytest.MonkeyPat
 
 def test_insight_falls_back_to_template_when_llm_invents(monkeypatch: pytest.MonkeyPatch) -> None:
     load_sample_with_true_categories()
-    monkeypatch.setattr(llm, "complete", lambda p, m: "You saved PKR 123,456,789!")
+    monkeypatch.setattr(llm, "complete", lambda p, m, **_: "You saved PKR 123,456,789!")
     with Session(get_engine()) as s:
         ins = insights.generate_insight(s, default_user(), "2026-11")
         assert ins.validated is False and ins.model is None
@@ -189,7 +189,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def test_insights_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(llm, "complete", lambda p, m: "## Summary\nSpending was PKR 373,553.")
+    monkeypatch.setattr(llm, "complete", lambda p, m, **_: "## Summary\nSpending was PKR 373,553.")
     with client:
         assert client.get("/insights/2026-11").status_code == 404
         load_sample_with_true_categories()
@@ -199,6 +199,10 @@ def test_insights_api(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> No
         assert got["status"] == "done" and got["validated"] is True
         assert got["facts"]["spending"] == 373553.0
         assert client.post("/insights/2026-11", params={"sync": True}).json()["status"] == "done"
+        bell = client.get("/notifications").json()
+        assert bell["unread"] == 2 and bell["items"][0]["kind"] == "report_ready"
+        assert bell["items"][0]["title"] == "Your report for November 2026 is ready"
+        assert bell["items"][0]["link"] == "/reports?months=2026-11"
 
         stats = client.get("/stats/summary").json()
         assert stats["months"] == ["2026-09", "2026-10", "2026-11"] and stats["month"] == "2026-11"
@@ -212,6 +216,8 @@ def test_insights_api_records_failure(client: TestClient) -> None:
         client.post("/insights/2026-05")
         got = client.get("/insights/2026-05").json()
         assert got["status"] == "failed" and "no transactions" in got["error"]
+        [note] = client.get("/notifications").json()["items"]
+        assert note["kind"] == "report_failed" and "no transactions" in note["body"]
 
 
 def test_period_names() -> None:
@@ -254,7 +260,7 @@ def test_multi_month_facts_combine_and_break_down() -> None:
 
 def test_insights_api_for_selected_months(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     prompts: list[str] = []
-    monkeypatch.setattr(llm, "complete", lambda p, m: prompts.append(p) or "## Summary\nAll good.")
+    monkeypatch.setattr(llm, "complete", lambda p, m, **_: prompts.append(p) or "## Summary\nAll good.")
     with client:
         load_sample_with_true_categories()
         latest = client.post("/insights", params={"sync": True}).json()  # none selected: latest two

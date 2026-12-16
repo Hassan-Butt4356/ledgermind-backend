@@ -206,3 +206,35 @@ class AllowList(SQLModel, table=True):
     month: str | None = None  # set for category surges: the dismissal covers that month only
     anomaly_id: int | None = Field(default=None, foreign_key="anomalies.id", ondelete="SET NULL")
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class LlmCall(SQLModel, table=True):
+    """One request to the model provider, for the admin usage page. No prompt or answer text is kept."""
+
+    __tablename__ = "llm_calls"
+
+    id: int | None = Field(default=None, primary_key=True)
+    purpose: str = Field(index=True)  # categorize | explain | report | embed | other
+    model: str = Field(index=True)
+    status: str = Field(index=True)  # ok | invalid (unparseable answer) | error (timeout, connection, ...)
+    error: str | None = None
+    latency_ms: int
+    items: int = 1  # texts embedded in one batch; 1 for chat calls
+    prompt_tokens: int | None = None  # as reported by the provider, when it reports them
+    output_tokens: int | None = None
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class Notification(SQLModel, table=True):
+    """A message for the bell menu, written when a background job (report, import) finishes."""
+
+    __tablename__ = "notifications"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    kind: str  # report_ready | report_failed | import_done | import_failed
+    title: str
+    body: str = ""
+    link: str | None = None  # app path to open on click
+    read: bool = False
+    created_at: datetime = Field(default_factory=utcnow, index=True)

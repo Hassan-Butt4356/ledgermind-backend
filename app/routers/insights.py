@@ -1,6 +1,7 @@
 """Insight reports for one month or several: generate in the background, read with the facts."""
 
 import json
+from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlmodel import Session
@@ -12,6 +13,7 @@ from app.routers.stats import summary
 from app.routers.transactions import month_bounds
 from app.schemas import InsightOut
 from app.services import insights
+from app.services.notifications import notify
 
 router = APIRouter(prefix="/insights", tags=["insights"])
 
@@ -36,10 +38,19 @@ def resolve_period(session: Session, user_id: int, months: list[str]) -> str:
     return insights.period_key(months)
 
 
+def period_label(key: str) -> str:
+    """'2026-10,2026-11' -> 'October 2026 to November 2026'."""
+    names = [datetime.strptime(m, "%Y-%m").strftime("%B %Y") for m in key.split(",")]
+    return names[0] if len(names) == 1 else f"{names[0]} to {names[-1]}"
+
+
 def _generate(user_id: int, month: str) -> None:
+    link, label = f"/reports?months={month}", period_label(month)
     with Session(get_engine()) as session:
         try:
-            insights.generate_insight(session, user_id, month)
+            ins = insights.generate_insight(session, user_id, month)
+            body = "Fact check passed." if ins.validated else "The AI drafts failed the fact check; showing the template report."
+            notify(session, user_id, "report_ready", f"Your report for {label} is ready", body, link)
         except Exception as exc:  # noqa: BLE001 - record any failure on the row
             session.rollback()
             ins = insights.get_insight(session, user_id, month)
@@ -47,6 +58,7 @@ def _generate(user_id: int, month: str) -> None:
             ins.status, ins.error = JobStatus.failed, f"{type(exc).__name__}: {exc}"
             session.add(ins)
             session.commit()
+            notify(session, user_id, "report_failed", f"Your report for {label} failed", ins.error[:200], link)
 
 
 @router.post("", response_model=InsightOut, status_code=status.HTTP_202_ACCEPTED)

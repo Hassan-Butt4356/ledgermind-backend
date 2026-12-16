@@ -156,6 +156,9 @@ def test_import_api_end_to_end(client: TestClient) -> None:
 
         again = client.get(f"/imports/{client.post('/imports', files=files).json()['job_id']}").json()
         assert again["inserted"] == 0 and again["duplicates"] == 303
+        notes = client.get("/notifications").json()["items"]
+        assert [n["kind"] for n in notes] == ["import_done", "import_done"]
+        assert notes[0]["body"] == "0 new transactions, 303 duplicates skipped."
 
     with Session(get_engine()) as s:
         assert len(s.exec(select(Transaction)).all()) == 303

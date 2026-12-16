@@ -19,6 +19,7 @@ from sqlmodel import Session, col, select
 
 from app.db import get_engine
 from app.models import ImportJob, JobStatus, Transaction
+from app.services.notifications import notify
 from app.schemas import ColumnMapping
 
 logger = logging.getLogger("ledgermind.ingest")
@@ -320,3 +321,8 @@ def run_import(
             job.status, job.error = JobStatus.failed, f"{type(exc).__name__}: {exc}"
         session.add(job)
         session.commit()
+        if job.status == JobStatus.done:
+            notify(session, job.user_id, "import_done", f"{job.filename} imported",
+                   f"{job.inserted} new transactions, {job.duplicates} duplicates skipped.", "/transactions")
+        else:
+            notify(session, job.user_id, "import_failed", f"{job.filename} failed to import", (job.error or "")[:200], "/import")

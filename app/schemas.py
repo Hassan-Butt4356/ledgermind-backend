@@ -39,6 +39,7 @@ class UserOut(BaseModel):
     id: int
     email: str
     created_at: datetime
+    is_admin: bool = False
 
 
 class TokenOut(BaseModel):
@@ -249,3 +250,112 @@ class InsightOut(BaseModel):
     facts: dict[str, Any]
     error: str | None
     created_at: datetime
+
+
+# --------------------------------------------------------------------------- admin: LLM usage
+
+
+class CallStats(BaseModel):
+    """Calls grouped by model or purpose (or all of them, for the totals)."""
+
+    key: str
+    calls: int
+    ok: int
+    invalid: int  # the model answered, but not in the expected shape
+    errors: int  # timeouts, connection errors, provider errors
+    avg_ms: int | None
+    p95_ms: int | None
+    prompt_tokens: int
+    output_tokens: int
+    tokens_per_s: float | None  # output tokens per second of generation, where the provider reports them
+    items: int  # texts embedded (embeddings) or calls (chat)
+
+
+class DayStats(BaseModel):
+    """Calls on one day (UTC)."""
+
+    date: str
+    calls: int
+    failed: int
+    output_tokens: int
+
+
+class FailedCall(BaseModel):
+    """A recent call that did not return a usable answer."""
+
+    created_at: datetime
+    purpose: str
+    model: str
+    status: str
+    error: str | None
+    latency_ms: int
+
+
+class CategorizationQuality(BaseModel):
+    """How transactions created in the window got their category."""
+
+    total: int
+    by_source: dict[str, int]  # rule | rag | llm | user
+    needs_review: int
+    llm_avg_confidence: float | None
+    by_model: dict[str, int]  # model that produced the category (LLM and RAG rows)
+
+
+class ReportQuality(BaseModel):
+    """Reports and anomaly explanations written in the window."""
+
+    done: int
+    validated: int  # the model's text passed the number validator
+    template: int  # fell back to the template after the retry
+    failed: int
+    explanations_ai: int
+    explanations_template: int
+
+
+class UserUsage(BaseModel):
+    """One account's activity in the window."""
+
+    email: str
+    transactions: int
+    llm_rows: int
+    reports: int
+
+
+class LlmOverview(BaseModel):
+    """Everything on the admin LLM usage page."""
+
+    days: int
+    since: datetime
+    provider: str
+    models: dict[str, str]  # role -> configured model name
+    totals: CallStats
+    by_model: list[CallStats]
+    by_purpose: list[CallStats]
+    daily: list[DayStats]
+    recent_failures: list[FailedCall]
+    categorization: CategorizationQuality
+    reports: ReportQuality
+    users: list[UserUsage]
+    user_count: int
+
+
+# --------------------------------------------------------------------------- notifications
+
+
+class NotificationOut(BaseModel):
+    """One entry of the bell menu."""
+
+    id: int
+    kind: str
+    title: str
+    body: str
+    link: str | None
+    read: bool
+    created_at: datetime
+
+
+class NotificationList(BaseModel):
+    """The newest notifications and the unread count for the badge."""
+
+    unread: int
+    items: list[NotificationOut]

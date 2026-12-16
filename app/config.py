@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     max_upload_mb: float = 10.0
     jwt_secret: str | None = Field(None, min_length=32)  # HS256 key; unset = random per process (dev only)
     auth_token_days: int = 30  # how long a login stays valid
+    admin_emails: str = ""  # comma-separated; these accounts see the LLM usage dashboard
     auth_min_password: int = 8
     password_reset_minutes: int = 30  # how long a reset link works
     password_reset_url: str | None = None  # frontend page, e.g. https://app.example.com/reset?token={token}
@@ -83,6 +84,11 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_secret_is_unset(cls, v: object) -> object:
         return v or None
+
+    @property
+    def admins(self) -> set[str]:
+        """ADMIN_EMAILS as a set of lower-case addresses."""
+        return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
 
     @property
     def ollama_url(self) -> str:

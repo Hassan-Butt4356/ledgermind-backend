@@ -285,12 +285,12 @@ def clean_llm_text(text: str) -> str:
 
 
 def generate_checked(prompt_template: str, variables: dict[str, Any], facts: dict[str, Any],
-                     model: str) -> tuple[str | None, list[str]]:
+                     model: str, purpose: str = "report") -> tuple[str | None, list[str]]:
     """Generate, validate, retry once naming bad numbers. Returns (text or None, last bad numbers)."""
     note = ""
     bad: list[str] = []
     for _ in range(2):
-        text = clean_llm_text(llm.complete(prompt_template.format(**variables, retry_note=note), model))
+        text = clean_llm_text(llm.complete(prompt_template.format(**variables, retry_note=note), model, purpose=purpose))
         bad = invalid_numbers(text, facts)
         if text and not bad:
             return text, []
@@ -379,7 +379,7 @@ def explain_anomalies(session: Session, user_id: int, month: str, currency: str,
     for a in rows:
         details = {"type": a.type, **json.loads(a.details_json)}
         text, _ = generate_checked(prompt, {"month": month, "type": a.type, "currency": currency,
-                                            "facts": json.dumps(details, indent=1)}, details, model)
+                                            "facts": json.dumps(details, indent=1)}, details, model, purpose="explain")
         if text:
             a.explanation, a.model = text.splitlines()[0].strip(), model
         else:

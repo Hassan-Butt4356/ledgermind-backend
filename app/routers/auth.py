@@ -28,6 +28,18 @@ def current_user(token: str | None = Depends(request_token), session: Session = 
     return user
 
 
+def user_out(user: User) -> UserOut:
+    """The account as the API shows it, with whether it is listed in ADMIN_EMAILS."""
+    return UserOut(id=user.id, email=user.email, created_at=user.created_at, is_admin=user.email in get_settings().admins)
+
+
+def admin_user(user: User = Depends(current_user)) -> User:
+    """Dependency: the logged-in user if listed in ADMIN_EMAILS, else 403."""
+    if user.email not in get_settings().admins:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "admins only")
+    return user
+
+
 def uid(user: User = Depends(current_user)) -> int:
     """Dependency: the logged-in user's id."""
     assert user.id is not None
@@ -66,7 +78,7 @@ def too_many(wait: int) -> HTTPException:
 
 def _login(session: Session, user: User) -> TokenOut:
     token, expires = auth.issue_token(session, user)
-    return TokenOut(access_token=token, expires_at=expires, user=UserOut.model_validate(user, from_attributes=True))
+    return TokenOut(access_token=token, expires_at=expires, user=user_out(user))
 
 
 @router.post("/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
@@ -137,9 +149,9 @@ def confirm_reset(body: ResetConfirm, session: Session = Depends(get_session)) -
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(current_user)) -> User:
+def me(user: User = Depends(current_user)) -> UserOut:
     """The logged-in account."""
-    return user
+    return user_out(user)
 
 
 def get_owned(session: Session, model: type, row_id: int, user_id: int, what: str):  # noqa: ANN201

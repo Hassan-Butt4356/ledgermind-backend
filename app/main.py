@@ -12,7 +12,7 @@ from app.config import get_settings
 from sqlmodel import Session
 
 from app.db import fail_interrupted_jobs, get_engine, init_db
-from app.routers import anomalies, auth, health, imports, insights, stats, transactions
+from app.routers import admin, anomalies, auth, health, imports, insights, notifications, stats, transactions
 from app.services.llm import check_provider
 
 logger = logging.getLogger("ledgermind")
@@ -42,6 +42,8 @@ app.include_router(transactions.router)
 app.include_router(anomalies.router)
 app.include_router(insights.router)
 app.include_router(stats.router)
+app.include_router(admin.router)
+app.include_router(notifications.router)
 
 
 @app.get("/", include_in_schema=False)

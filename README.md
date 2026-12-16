@@ -41,7 +41,7 @@ flowchart TD
   UI["Browser"] -->|HTTPS| FE["Next.js frontend (ledgermind-frontend): JWT in an HttpOnly cookie"]
   FE -->|"HTTP + Authorization: Bearer JWT"| R
   subgraph APP["FastAPI app container"]
-    R["Routers: /auth /imports /transactions /anomalies /insights /stats /health"]
+    R["Routers: /auth /imports /transactions /anomalies /insights /notifications /stats /health"]
     R --> ING["Ingest: column mapping, merchant cleanup, dedup hash"]
     R --> CAT["Categorizer: rules/cache -> kNN vote -> batched LLM -> review queue"]
     R --> AN["Anomaly detectors (pure Python)"]
@@ -119,7 +119,7 @@ docker compose logs -f ollama-init               # first run: model download (~5
 docker compose down                              # stop (add -v to delete models and data)
 
 # Tests, eval and maintenance
-uv run pytest                                                   # 139 tests, no Ollama needed
+uv run pytest                                                   # 146 tests, no Ollama needed
 uv run python -m scripts.eval_categorizer                       # accuracy eval with LLM_MODEL
 uv run python -m scripts.eval_categorizer --model qwen3:30b-a3b # compare another model
 uv run python -m scripts.seed_vectors --reset                   # re-embed seeds after changing EMBED_MODEL
@@ -169,6 +169,7 @@ hard-codes a model name, URL or threshold.
 | `DEFAULT_CURRENCY` | `PKR` | used when the CSV has no currency column |
 | `HEALTH_TIMEOUT_S` | `5` | timeout for the /health model-list call |
 | `MAX_UPLOAD_MB` | `10` | largest CSV accepted by /imports (413 above it) |
+| `ADMIN_EMAILS` | *(empty)* | comma-separated accounts that may open `/admin/llm` (the LLM usage page); they register like anyone else |
 | `JWT_SECRET` | *(empty)* | HS256 key for login tokens, 32+ characters; secret, never commit it. Empty: a random key per process, so a restart logs everyone out (dev only) |
 | `AUTH_TOKEN_DAYS` | `30` | days a login token stays valid |
 | `AUTH_MIN_PASSWORD` | `8` | shortest password accepted at registration, password change and reset |
@@ -201,6 +202,11 @@ are stored in Chroma under their user id and only steer that user's categorizati
   frontend keeps it in an HttpOnly cookie on its own domain and adds the header when it forwards a request.
 - Every endpoint except `/auth/*` and `/health` returns 401 without a valid token; ids belonging to another
   account return 404.
+- Admins (`ADMIN_EMAILS`) also get `/admin/llm`: every model call across all accounts (task, model, status,
+  latency, prompt and output tokens, tokens per second), plus categorization sources and report fact-check
+  outcomes. `app/services/llm.py` records one `llm_calls` row per call; prompts and answers are never stored.
+  Token counts come from the provider's response (Ollama eval counts or OpenAI `usage`); embeddings record the
+  batch size instead. Calls are recorded from this version on.
 - Login: after `LOGIN_MAX_ATTEMPTS` failures for one email (or `LOGIN_MAX_ATTEMPTS_PER_IP` from one address)
   within `LOGIN_WINDOW_MINUTES`, login returns 429 with `Retry-After`, even with the right password. A successful
   login clears the email's count. A wrong current password on `/auth/password` counts as a failed login, and reset
@@ -230,7 +236,7 @@ Interactive docs at http://localhost:8000/docs (use **Authorize** with the acces
 | POST | `/auth/register` | `{"email","password"}` -> 201 with `access_token`, expiry and the user |
 | POST | `/auth/login` | Same body -> token; 401 on a wrong email or password |
 | POST | `/auth/logout` | Revoke the current token (204) |
-| GET | `/auth/me` | The logged-in account |
+| GET | `/auth/me` | The logged-in account, with `is_admin` |
 | POST | `/auth/password` | `{"current_password","new_password"}` -> 204; 400 on a wrong current password |
 | POST | `/auth/password-reset/request` | `{"email"}` -> 202 always; emails a one-time link |
 | POST | `/auth/password-reset/confirm` | `{"token","new_password"}` -> 204; 422 for a bad, used or expired token |
@@ -252,6 +258,9 @@ Interactive docs at http://localhost:8000/docs (use **Authorize** with the acces
 | GET | `/insights/{month}` | Report + facts (same keys as above) |
 | GET | `/stats/summary?month=` | Chart data |
 | GET | `/health` | App, DB and model provider status |
+| GET | `/notifications` | The newest 30 notifications and the unread count; a finished report or import writes one |
+| POST | `/notifications/{id}/read`, `/notifications/read-all` | Mark one or all read |
+| GET | `/admin/llm?days=30` | Admins only (403 otherwise): LLM calls, latency, tokens, failures and answer quality across all accounts |
 
 Column mapping example (signed amount, day-first dates, spending shown as positive). Leave `dayfirst` out to
 detect the date order from the data; an import whose dates fit both orders stops and asks.
@@ -396,7 +405,7 @@ tests/                     pytest suite (no Ollama needed: fake embeddings and L
 uv run pytest
 ```
 
-139 tests, no Ollama required: embeddings are a deterministic character-trigram hash stored in a real Chroma
+146 tests, no Ollama required: embeddings are a deterministic character-trigram hash stored in a real Chroma
 instance, and the LLM is scripted. They cover config, ingest and dedup, every cascade stage with its retries, the
 correction loop, the eval metrics, all five detectors against the planted anomalies, the facts arithmetic, the
 number validator, the template fallback, accounts (JWT, isolation between users, password reset, rate limits) and
